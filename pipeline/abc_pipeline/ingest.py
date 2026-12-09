@@ -1,0 +1,126 @@
+﻿"""Ingestion orchestration (Milestone 1: discovery, identity, checksums, source registry)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import time
+from dataclasses import asdict, dataclass
+from typing import Any
+
+from pathlib import Path
+
+from . import __version__, assets as asset_store, curate, derive, extract, flags, registry, store, waveforms
+from .config import Config
+from .discovery import scan_raw_root
+from .logging_setup import setup_logging
+from .runlog import RunLock, append_run, new_run_id
+from .schemas import validate_dataset
+
+log = logging.getLogger("abc_pipeline.ingest")
+
+
+class IngestError(RuntimeError):
+    """The run was aborted before publishing; the published dataset is unchanged."""
+
+
+@dataclass
+class RunSummary:
+    run_id: str
+    snapshot_id: str
+    changed: bool
+    stats: dict[str, Any]
+    row_counts: dict[str, int]
+
+
+def run_ingest(cfg: Config, now: dt.datetime | None = None) -> RunSummary:
+    now = now or dt.datetime.now(dt.timezone.utc)
+    run_id = new_run_id(now)
+    cfg.output_dir.mkdir(parents=True, exist_ok=True)
+    setup_logging(cfg.log_level, cfg.output_dir / "logs")
+    started = time.monotonic()
+    record: dict[str, Any] = {"run_id": run_id, "started_utc": now.isoformat(), "pipeline_version": __version__,
+                              "raw_dir": str(cfg.raw_dir), "status": "failed"}
+    try:
+        with RunLock(cfg.output_dir):
+            summary = _run(cfg, now, run_id)
+        record.update(status="ok", snapshot_id=summary.snapshot_id, changed=summary.changed,
+                      stats=summary.stats, row_counts=summary.row_counts)
+        return summary
+    except BaseException as exc:
+        record["error"] = f"{type(exc).__name__}: {exc}"
+        log.error("Run %s aborted: %s", run_id, exc)
+        raise
+    finally:
+        record["duration_s"] = round(time.monotonic() - started, 3)
+        try:
+            append_run(cfg.output_dir, record)
+        except OSError:
+            log.exception("Could not write run log")
+
+
+def _run(cfg: Config, now: dt.datetime, run_id: str) -> RunSummary:
+    raw = cfg.raw_dir
+    if not raw.is_dir():
+        raise IngestError(
+            f"Raw data directory is not available: {raw}. Nothing was changed "
+            "(is the OneDrive folder synchronised / the drive connected?)."
+        )
+    log.info("Run %s: scanning %s", run_id, raw)
+    prior = store.load_current(cfg.output_dir)
+    scan = scan_raw_root(cfg, now.timestamp())
+
+    had_present = bool(prior) and any(p["path_status"] == "present" for p in prior["source_paths"])
+    if not scan.events and had_present and not cfg.allow_empty_root:
+        raise IngestError(
+            "The raw directory contains no event folders but processed records exist. "
+            "Refusing to continue (possible unsynchronised OneDrive folder). "
+            "Use --allow-empty-root to override."
+        )
+
+    tables, stats = registry.apply_scan(prior, scan, run_id, now)
+
+    # --- Milestone 2: classify + extract (cache-backed), then derive the dependent tables ---
+    available = {f.sha256: Path(f.abs_path) for ev in scan.scanned() for f in ev.files if f.status == "ok"}
+    entries, failures, ex_stats = extract.run_extraction(
+        cfg.output_dir, [r["source_id"] for r in tables["source_registry"]], available)
+    unrecoverable = [f for f in failures if f.code == "STORED_FILE_INVALID"]
+    if unrecoverable:
+        raise IngestError("Stored waveform/asset file(s) are missing or corrupt and their source files are unavailable; "
+                          "nothing was published. Restore the source or the waveform file: "
+                          + ", ".join(f.source_id[:12] for f in unrecoverable))
+    registry.apply_extraction(tables, scan, entries, failures, run_id)
+    derived = derive.build(tables, entries, cfg.output_dir, run_id)
+    tables.update({name: derived.tables[name] for name in derive.DERIVED_TABLES})
+    # curated event columns and association corroboration are recomputed from scratch each run
+    for row in tables["events"]:
+        for col in curate.CURATED_COLUMNS:
+            row[col] = None
+        row.update(derived.event_updates.get(row["event_id"], {}))
+    for row in tables["source_event_associations"]:
+        row["corroboration_status"], row["corroboration_evidence"] = "not_assessed", None
+        row.update(derived.assoc_updates.get((row["event_id"], row["source_id"]), {}))
+    tables["review_flags"] = flags.update_flags(
+        tables["review_flags"], flags.detect(tables, scan) + derived.detections, run_id)
+
+    errors = validate_dataset(tables)
+    for w in tables["waveform_registry"]:  # the registry must never point at missing/invalid files
+        problem = waveforms.verify_file(cfg.output_dir, w["waveform_path"], w["content_fingerprint"],
+                                        w["n_samples"], deep=False)
+        if problem:
+            errors.append(f"waveform_registry {w['waveform_id']}: {problem}")
+    for a in tables["engineering_assets"]:  # the registry must never point at missing/invalid asset files
+        problem = asset_store.verify_file(cfg.output_dir, a["storage_path"], a["asset_id"], a["size_bytes"], deep=False)
+        if problem:
+            errors.append(f"engineering_assets {a['asset_id'][:12]}: {problem}")
+    if errors:
+        raise IngestError("Dataset validation failed; nothing was published:\n  " + "\n  ".join(errors[:20]))
+
+    result = store.publish(cfg.output_dir, tables, run_id)
+    row_counts = {name: len(rows) for name, rows in tables.items()}
+    stats_dict = asdict(stats)
+    stats_dict.update(ex_stats)
+    stats_dict["parse_failures_this_run"] = len(failures)
+    stats_dict["flags_open"] = sum(1 for f in tables["review_flags"] if f["status"] == "open")
+    log.info("Run %s done: %s", run_id, {k: v for k, v in stats_dict.items() if k != "deferred_detail"})
+    return RunSummary(run_id, result.snapshot_id, result.changed, stats_dict, row_counts)

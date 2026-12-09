@@ -1,0 +1,8 @@
+# Used only for pytest configuration; the package is run in place
+# (python -m abc_pipeline from the pipeline/ directory), not installed.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "integration: runs against real event folders in pipeline/raw_data (skipped when absent)",
+]

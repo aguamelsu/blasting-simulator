@@ -1,1 +1,32 @@
 .venv
+
+# --- Pipeline: confidential engineering data and generated outputs ---
+# Original event documents (reports, workbooks, waveforms) are never committed.
+pipeline/raw_data/
+# Processed datasets, waveform Parquet files, DuckDB files, ingestion logs and reports.
+pipeline/data/
+# Local configuration may contain a personal OneDrive path.
+pipeline/pipeline.toml
+# Private real-data test expectations (real values printed in the engineering documents).
+pipeline/tests/private/
+# Defence in depth: data/document formats anywhere under pipeline/.
+pipeline/**/*.parquet
+pipeline/**/*.duckdb
+pipeline/**/*.csv
+pipeline/**/*.CSV
+pipeline/**/*.idfw
+pipeline/**/*.IDFW
+pipeline/**/*.xlsx
+pipeline/**/*.xls
+pipeline/**/*.docx
+pipeline/**/*.pdf
+pipeline/**/*.PDF
+
+# Python / test caches
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Review/transfer archives may contain confidential engineering data
+/pipeline.zip
+/ABC_Pipeline_*_Review.zip

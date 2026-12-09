@@ -1,0 +1,16 @@
+{
+  "_note": "Template for the PRIVATE, git-ignored file tests/private/real_expectations.json. Copy it there and fill in the values printed in your real validation event's documents. Values below are invented placeholders.",
+  "event_id": "EVENT-FOLDER-NAME",
+  "instantel_serial": "AB0000",
+  "nomis_serial": "00000",
+  "event_date": "2000-01-01",
+  "candidate_time": "10:00",
+  "dissenting_time": "11:00",
+  "transcribed_long_ppv_text": "0.100",
+  "ppv_waveform_derived": {"Tran": 0.0, "Vert": 0.0, "Long": 0.0},
+  "vector_sum": 0.0,
+  "vector_sum_abs_tol": 0.0002,
+  "waveform": {"n_samples": 0, "sample_rate_hz": 0.0, "pretrigger_s": 0.0, "record_time_s": 0.0},
+  "shared_logo_size_bytes": 0,
+  "n_engineering_templates_second_worksheet": 2
+}

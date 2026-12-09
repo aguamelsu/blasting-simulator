@@ -1,0 +1,158 @@
+﻿"""Configuration: defaults < config file < environment variables < command line.
+
+The raw data directory may be the default ``pipeline/raw_data``, any external
+directory, or a locally synchronised OneDrive folder. Paths may contain spaces
+and accented characters. The pipeline never writes to the raw directory, so the
+output directory must live elsewhere.
+"""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Mapping
+
+PIPELINE_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_RAW_DIR = PIPELINE_ROOT / "raw_data"
+DEFAULT_OUTPUT_DIR = PIPELINE_ROOT / "data"
+DEFAULT_CONFIG_FILE = PIPELINE_ROOT / "pipeline.toml"
+ENV_PREFIX = "ABC_PIPELINE_"
+
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+
+
+class ConfigError(ValueError):
+    """Invalid or inconsistent configuration."""
+
+
+# Initial defaults per deployment profile. A profile only sets starting values: any explicit option
+# (file, environment, command line) overrides it. Neither value proves that OneDrive synchronisation is
+# complete - integrity probes (size/hash stability, truncation checks) always run regardless.
+PROFILES: dict[str, dict[str, Any]] = {
+    "local": {"settle_seconds": 5.0, "require_ready_marker": False},
+    "shared_onedrive": {"settle_seconds": 30.0, "require_ready_marker": True},
+}
+
+
+@dataclass(frozen=True)
+class Config:
+    profile: str = "local"
+    raw_dir: Path = DEFAULT_RAW_DIR
+    output_dir: Path = DEFAULT_OUTPUT_DIR
+    # If True an event folder is ingested only once it contains the marker file.
+    require_ready_marker: bool = False
+    ready_marker_name: str = "READY.txt"
+    # Files modified less than this many seconds ago are deferred (sync in progress).
+    settle_seconds: float = 5.0
+    # Safety guard: abort if the raw root is empty but processed data exist.
+    allow_empty_root: bool = False
+    log_level: str = "INFO"
+
+
+def _expand(value: Any, base: Path | None = None) -> Path:
+    path = Path(os.path.expandvars(os.path.expanduser(str(value))))
+    if not path.is_absolute():
+        path = (base or Path.cwd()) / path
+    return Path(os.path.normpath(path))
+
+
+def _to_bool(value: Any, name: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in _TRUE:
+        return True
+    if text in _FALSE:
+        return False
+    raise ConfigError(f"{name}: cannot interpret {value!r} as a boolean")
+
+
+def _to_float(value: Any, name: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"{name}: {value!r} is not a number") from exc
+    if number < 0:
+        raise ConfigError(f"{name}: must be >= 0")
+    return number
+
+
+def _apply(cfg: Config, values: Mapping[str, Any], base: Path | None) -> Config:
+    updates: dict[str, Any] = {}
+    for key, value in values.items():
+        if value is None:
+            continue
+        if key in ("raw_dir", "output_dir"):
+            updates[key] = _expand(value, base)
+        elif key in ("require_ready_marker", "allow_empty_root"):
+            updates[key] = _to_bool(value, key)
+        elif key == "settle_seconds":
+            updates[key] = _to_float(value, key)
+        elif key in ("ready_marker_name", "log_level"):
+            updates[key] = str(value)
+        elif key == "profile":
+            if str(value) not in PROFILES:
+                raise ConfigError(f"profile: {value!r} is not one of {sorted(PROFILES)}")
+            updates[key] = str(value)
+        else:
+            raise ConfigError(f"Unknown configuration option: {key!r}")
+    return replace(cfg, **updates)
+
+
+def _validate(cfg: Config) -> Config:
+    raw, out = cfg.raw_dir, cfg.output_dir
+    if raw == out or raw in out.parents or out in raw.parents:
+        raise ConfigError(
+            "output_dir and raw_dir must not be the same or nested "
+            f"(raw_dir={raw}, output_dir={out}); the raw directory is read-only."
+        )
+    if not cfg.ready_marker_name or any(c in cfg.ready_marker_name for c in "/\\"):
+        raise ConfigError("ready_marker_name must be a plain file name")
+    if cfg.log_level.upper() not in ("DEBUG", "INFO", "WARNING", "ERROR"):
+        raise ConfigError(f"Invalid log_level {cfg.log_level!r}")
+    return replace(cfg, log_level=cfg.log_level.upper())
+
+
+def load_config(
+    cli: Mapping[str, Any] | None = None,
+    env: Mapping[str, str] | None = None,
+    config_file: Path | str | None = None,
+) -> Config:
+    """Build the effective configuration. ``env`` defaults to ``os.environ``."""
+    env = os.environ if env is None else env
+    cfg = Config()
+    file_data: dict[str, Any] = {}
+
+    file_path = Path(config_file) if config_file else env.get(ENV_PREFIX + "CONFIG")
+    explicit = file_path is not None
+    file_path = Path(file_path) if file_path else DEFAULT_CONFIG_FILE
+    if file_path.is_file():
+        try:
+            data = tomllib.loads(file_path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise ConfigError(f"Cannot read config file {file_path}: {exc}") from exc
+        file_data = data
+    elif explicit:
+        raise ConfigError(f"Config file not found: {file_path}")
+
+    env_values = {
+        name: env.get(ENV_PREFIX + name.upper())
+        for name in (
+            "raw_dir", "output_dir", "require_ready_marker",
+            "ready_marker_name", "settle_seconds", "allow_empty_root", "log_level",
+        )
+    }
+    env_values["profile"] = env.get(ENV_PREFIX + "PROFILE")
+    cli = dict(cli or {})
+    # 1) the profile (cli > env > file) supplies initial values; 2) explicit options override them.
+    profile = cli.get("profile") or env_values["profile"] or file_data.get("profile") or "local"
+    if profile not in PROFILES:
+        raise ConfigError(f"profile: {profile!r} is not one of {sorted(PROFILES)}")
+    cfg = replace(cfg, profile=profile, **PROFILES[profile])
+    cfg = _apply(cfg, file_data, file_path.parent if file_path.is_file() else None)
+    cfg = _apply(cfg, env_values, None)
+    cfg = _apply(cfg, cli, None)
+    return _validate(cfg)

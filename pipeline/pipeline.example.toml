@@ -1,0 +1,18 @@
+# Copy to pipeline/pipeline.toml (git-ignored) to set persistent local options.
+# Precedence: command line > environment variables (ABC_PIPELINE_*) > this file > defaults.
+# Relative paths in this file are relative to the file's own directory.
+
+# raw_dir = "C:/Users/<you>/OneDrive - Grupo ABC/Vibraciones/Eventos"
+# output_dir = "data"
+# require_ready_marker = false
+# ready_marker_name = "READY.txt"
+# settle_seconds = 5
+# allow_empty_root = false
+# log_level = "INFO"
+
+# Deployment profile = initial defaults only (explicit options below/env/CLI override them).
+#   "local"           : settle_seconds = 5,  require_ready_marker = false   (default; local development)
+#   "shared_onedrive" : settle_seconds = 30, require_ready_marker = true    (shared OneDrive directory)
+# Neither READY.txt nor a settle period proves that synchronisation is complete: the pipeline also
+# checks size/hash stability and file integrity on every run. The raw directory stays read-only.
+# profile = "local"

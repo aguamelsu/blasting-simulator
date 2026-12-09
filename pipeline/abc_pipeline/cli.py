@@ -1,0 +1,145 @@
+﻿"""Command line interface.
+
+    python -m abc_pipeline ingest  [--raw-dir DIR] [--output-dir DIR] [options]
+    python -m abc_pipeline inspect [--table NAME] [--limit N]
+    python -m abc_pipeline schema  [--markdown]
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import Sequence
+
+from .config import ConfigError, load_config
+from .ingest import IngestError, run_ingest
+from .schemas import TABLES, schema_markdown
+
+
+def _add_common(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--config", help="TOML config file (default: pipeline/pipeline.toml if present)")
+    p.add_argument("--raw-dir", help="Raw data directory (env ABC_PIPELINE_RAW_DIR)")
+    p.add_argument("--output-dir", help="Output directory (env ABC_PIPELINE_OUTPUT_DIR)")
+    p.add_argument("--log-level", help="DEBUG, INFO, WARNING or ERROR")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="abc_pipeline", description="ABC seismology ingestion pipeline")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    ing = sub.add_parser("ingest", help="Scan the raw directory and update the dataset")
+    _add_common(ing)
+    ing.add_argument("--require-ready", dest="require_ready_marker", action="store_true", default=None,
+                     help="Only ingest event folders that contain the READY marker")
+    ing.add_argument("--profile", choices=["local", "shared_onedrive"],
+                     help="Initial defaults: local (5 s settle, READY not required) or shared_onedrive "
+                        "(30 s settle, READY required); explicit options override (env ABC_PIPELINE_PROFILE)")
+    ing.add_argument("--ready-marker", dest="ready_marker_name", help="Marker file name (default READY.txt)")
+    ing.add_argument("--settle-seconds", type=float,
+                     help="Defer files modified more recently than this (default 5)")
+    ing.add_argument("--allow-empty-root", action="store_true", default=None,
+                     help="Do not abort when the raw directory is empty but data were processed before")
+
+    ins = sub.add_parser("inspect", help="Show published tables: dimensions, columns, sample rows")
+    _add_common(ins)
+    ins.add_argument("--table", choices=sorted(TABLES), help="Only this table")
+    ins.add_argument("--limit", type=int, default=5, help="Sample rows per table")
+
+    ver = sub.add_parser("verify", help="Validate CURRENT.json and snapshots (exit 0 = intact)")
+    _add_common(ver)
+    ver.add_argument("--all-snapshots", action="store_true",
+                     help="Also validate every historical snapshot directory (read-only)")
+    ver.add_argument("--structure-only", action="store_true", help="Skip content-hash recomputation")
+
+    sch = sub.add_parser("schema", help="Print the schema reference (Markdown)")
+    sch.add_argument("--markdown", action="store_true", help=argparse.SUPPRESS)
+    return parser
+
+
+def _cfg(args: argparse.Namespace):
+    keys = ("profile", "raw_dir", "output_dir", "require_ready_marker", "ready_marker_name",
+            "settle_seconds", "allow_empty_root", "log_level")
+    cli = {k: getattr(args, k, None) for k in keys}
+    return load_config(cli, config_file=args.config)
+
+
+def _cmd_ingest(args: argparse.Namespace) -> int:
+    summary = run_ingest(_cfg(args))
+    s = summary.stats
+    print(f"run_id            : {summary.run_id}")
+    print(f"snapshot          : {summary.snapshot_id} ({'published' if summary.changed else 'unchanged - nothing published'})")
+    print(f"events            : {s['events_total']} (new {s['events_new']}, awaiting READY {s['events_awaiting_ready']}, missing {s['events_missing']})")
+    print(f"files registered  : {s['files_seen_ok']} seen, {s['sources_new']} new sources, {s['paths_new']} new paths")
+    print(f"files deferred    : {s['deferred_files']}   ignored: {s['ignored_files']}")
+    print(f"open failures     : {s['failures_open']}   open flags: {s['flags_open']}")
+    for event_id, path, code in s["deferred_detail"]:
+        print(f"  deferred [{code}] {path}")
+    return 0
+
+
+def _cmd_inspect(args: argparse.Namespace) -> int:
+    from .query import connect
+
+    cfg = _cfg(args)
+    con = connect(cfg.output_dir)
+    names = [args.table] if args.table else list(TABLES)
+    for name in names:
+        n = con.execute(f'SELECT count(*) FROM "{name}"').fetchone()[0]
+        cols = con.execute(f'DESCRIBE "{name}"').fetchall()
+        print(f"\n=== {name}: {n} rows x {len(cols)} columns (populated from milestone {TABLES[name].milestone})")
+        schema = TABLES[name]
+        print("  columns: " + ", ".join(f"{c[0]}:{c[1]}" for c in cols[:12]) + (" ..." if len(cols) > 12 else ""))
+        if n:
+            cur = con.execute(f'SELECT * FROM "{name}" LIMIT {int(args.limit)}')
+            names_ = [d[0] for d in cur.description]
+            for row in cur.fetchall():
+                shown = {k: v for k, v in zip(names_, row) if v is not None}
+                print("  " + repr(shown))
+    return 0
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    from .store import SNAPSHOT_DIR, SnapshotIntegrityError, TMP_PREFIX, snapshot_path, validate_current, validate_snapshot
+
+    out = _cfg(args).output_dir
+    deep = not args.structure_only
+    failed = False
+    info = validate_current(out, deep=deep)  # raises (exit 3) when the current snapshot is damaged
+    if info is None:
+        print(f"No database initialised in {out}")
+        return 0
+    print(f"CURRENT {info['snapshot_id']}: OK (schema {info['schema_version']}, {len(info['tables'])} tables, "
+          f"{'content hashes verified' if deep else 'structure only'})")
+    if args.all_snapshots:
+        for d in sorted((out / SNAPSHOT_DIR).iterdir()):
+            if d.is_dir() and not d.name.startswith(TMP_PREFIX) and d.name != info["snapshot_id"]:
+                try:
+                    r = validate_snapshot(snapshot_path(out, d.name), d.name, deep=deep)
+                    note = f"; retired columns (older schema): {r['retired_columns']}" if r["retired_columns"] else ""
+                    print(f"snapshot {d.name}: OK (schema {r['schema_version']}, {len(r['tables'])} tables{note})")
+                except SnapshotIntegrityError as exc:
+                    failed = True
+                    print(f"snapshot {d.name}: FAILED\n  - " + "\n  - ".join(exc.problems))
+    return 3 if failed else 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # accented file names must not crash the console
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        if args.command == "ingest":
+            return _cmd_ingest(args)
+        if args.command == "inspect":
+            return _cmd_inspect(args)
+        if args.command == "verify":
+            return _cmd_verify(args)
+        sys.stdout.write(schema_markdown())
+        return 0
+    except ConfigError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 2
+    except (IngestError, RuntimeError, FileNotFoundError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
