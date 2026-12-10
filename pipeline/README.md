@@ -18,6 +18,10 @@ import (M6), final notebooks (M7). Documentation: `docs/` (`SCHEMA.md`, `ENGINEE
 `DOCUMENT_EXTRACTORS.md`, `TIME.md`, `IDENTITY.md`, `RECONCILIATION.md`, `RESEARCH_ELIGIBILITY.md`,
 `MILESTONE4_PROPOSAL.md`).
 
+**M4B (approved 2026-12-10):** frozen historical schemas, governance storage, recovery and backup, and a
+development database (schema `4.dev-m4b.1`). Production remains schema 3 and no real governance record exists.
+See `docs/M4B_STATUS.md`, `docs/GOVERNANCE.md` and `docs/SCHEMA_HISTORY.md`. M4C-M4E are not yet authorised.
+
 **Validation status of the Instantel full-header CSV extractor:** both CSV variants are supported, but the
 full-header variant has been validated on *synthetic* files only. It is not validated on real data until a
 real full-header recording has been tested.

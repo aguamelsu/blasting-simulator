@@ -1,0 +1,45 @@
+# Schema history (Milestone 4B.1)
+
+Each schema version has one frozen, machine-readable definition in `abc_pipeline/schema_history/`, sealed by
+`HASHES.json`. Validation, hashing and migration dispatch on the snapshot's declared version.
+
+| Id | Status | Tables | Provenance | Constraints |
+|---|---|---|---|---|
+| `1` | released (frozen) | 14 | reconstructed from the Parquet footers of production snapshot `12ab26313d9774e7` | tables, columns, types, nullability and hash-sort columns known; primary/foreign keys and value constraints **unknown, not enforced** |
+| `2` | released (frozen) | 14 | reconstructed from snapshots `573b75b238528859`, `d083179d74e33b60` | as v1 |
+| `3` | released (frozen) | 16 | generated from `abc_pipeline/schemas.py` at commit `3408572`; reproduces snapshot `52afa2fb49728ad2` | all known and enforced |
+| `4.dev-m4b.1` | **development** | 23 | v3 tables unchanged + 7 governance tables (`governance/tables.py`) | all known and enforced |
+
+Reconstruction was verified: recomputing every table hash (th1) and snapshot id (sid1) from the reconstructed
+definitions reproduces the stored values exactly. Differences recorded in the definitions: v1 `deployments.firmware_version`,
+v1 `measurement_reconciliation.precision`; v1 `waveform_registry.deployment_id` NOT NULL; v1
+`deployment_measurements.source_id` nullable; v2 `events` lacks the five time columns added in v3.
+
+## Rules
+* A frozen id can never be redefined (`freeze.write_definition` refuses; `HASHES.json` checked on load).
+* Development ids match `\d+\.dev-[a-z0-9]+\.\d+`; production validation refuses them and refuses a directory carrying
+  `DEVELOPMENT_DATABASE.json`.
+* Old snapshots are never rewritten; `migrate()` (pure, on copies) upgrades data in memory for reading, reporting
+  retired columns, added columns/tables and required columns left empty.
+
+## Algorithms
+* **th1** table hash: rows sorted by the string form of the hash-sort columns, each row `json.dumps(sort_keys=True,
+  ensure_ascii=False, default=isoformat)`, SHA-256 over the lines.
+* **sid1** snapshot id: `sha256("<version>|name:hash|...")[:16]`.
+* **sid-dev1** (development): sid1 extended with `|governance:<cj1 manifest governance block>`.
+
+## Development snapshot (`abc_pipeline/devstore.py`)
+Governance manifest block: both log heads (log id, seq, byte length, record hash), state hash, policy hash, definition
+hashes (am1, lc1, fp1). Tables: `governance_log_lines` (exact lines), `governance_state` (HEAD text, policy text,
+definitions, disclosures), `review_decisions`, `decision_evidence`, `authority_events`, `decision_effects`,
+`decision_dimension_states`. Deep validation re-verifies both chains from the stored lines and recomputes every parsed
+and materialised table from those lines plus the snapshot's own evidence. Modes: historical inspection (`inspect`),
+current rebuild (`rebuild`, locked consistent read), rollback (`rollback`, pinned; `unpin=True` to publish), governance
+lag (`governance_lag`), last-resort governance export (`export_governance_bundle`).
+
+## Commands
+```
+python -m abc_pipeline.schema_history.freeze check        # list frozen definitions and verify their hashes
+python -m abc_pipeline verify --all-snapshots             # production: per-version validation (read-only)
+python -m abc_pipeline governance status                  # read-only governance diagnosis
+```

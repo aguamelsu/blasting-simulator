@@ -22,6 +22,14 @@ pipeline/**/*.docx
 pipeline/**/*.pdf
 pipeline/**/*.PDF
 
+# --- Governance (M4B): operational ledger, authority registry, policy, backups, development databases ---
+# Never committed: they may name people and contain confidential reasoning. Synthetic examples live only in tests/.
+pipeline/decisions/
+pipeline/governance/
+pipeline/dev_data/
+pipeline/**/*.jsonl
+pipeline/**/govbundle-*/
+
 # Python / test caches
 __pycache__/
 *.pyc

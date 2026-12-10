@@ -1,0 +1,2 @@
+# Frozen schema definitions are verified byte-for-byte against HASHES.json: never convert line endings
+pipeline/abc_pipeline/schema_history/**/*.json -text

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 from typing import Sequence
 
 from .config import ConfigError, load_config
@@ -50,6 +51,11 @@ def build_parser() -> argparse.ArgumentParser:
     ver.add_argument("--all-snapshots", action="store_true",
                      help="Also validate every historical snapshot directory (read-only)")
     ver.add_argument("--structure-only", action="store_true", help="Skip content-hash recomputation")
+
+    gov = sub.add_parser("governance", help="Read-only governance checks (M4B development; never writes)")
+    _add_common(gov)
+    gov.add_argument("action", choices=["status", "verify-backup"])
+    gov.add_argument("--bundle", help="Bundle directory for verify-backup")
 
     sch = sub.add_parser("schema", help="Print the schema reference (Markdown)")
     sch.add_argument("--markdown", action="store_true", help=argparse.SUPPRESS)
@@ -116,11 +122,38 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 try:
                     r = validate_snapshot(snapshot_path(out, d.name), d.name, deep=deep)
                     note = f"; retired columns (older schema): {r['retired_columns']}" if r["retired_columns"] else ""
+                    if r["unenforced_constraints"]:
+                        note += (f"; frozen definition {r['definition_provenance']} - primary/foreign keys and value "
+                                 "constraints unknown, not enforced")
                     print(f"snapshot {d.name}: OK (schema {r['schema_version']}, {len(r['tables'])} tables{note})")
                 except SnapshotIntegrityError as exc:
                     failed = True
                     print(f"snapshot {d.name}: FAILED\n  - " + "\n  - ".join(exc.problems))
     return 3 if failed else 0
+
+
+def _cmd_governance(args: argparse.Namespace) -> int:
+    """Read-only: report the governance state or verify a backup bundle. Writing operations (initialise, append,
+    recover, backup, restore) are Python APIs only in M4B and are exercised with synthetic data."""
+    from .governance import GovernanceStore
+    from .governance.backup import verify_bundle
+
+    if args.action == "verify-backup":
+        if not args.bundle:
+            print("--bundle is required", file=sys.stderr)
+            return 2
+        rep = verify_bundle(Path(args.bundle))
+        print(f"bundle {rep.path.name}: {'OK' if rep.ok else 'FAILED'}")
+        for p in rep.problems + rep.warnings:
+            print(f"  - {p}")
+        return 0 if rep.ok else 3
+    cfg = _cfg(args)
+    status = GovernanceStore(cfg.decisions_dir, cfg.governance_dir, witness_dirs=cfg.governance_witness_dirs).status()
+    print(f"governance: {status['state']} ({cfg.decisions_dir} | {cfg.governance_dir})")
+    for key in ("problems", "warnings", "disclosures"):
+        for item in status.get(key) or []:
+            print(f"  {key[:-1]}: {item}")
+    return 0 if status["state"] in ("initialized", "uninitialized") else 3
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -135,6 +168,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_inspect(args)
         if args.command == "verify":
             return _cmd_verify(args)
+        if args.command == "governance":
+            return _cmd_governance(args)
         sys.stdout.write(schema_markdown())
         return 0
     except ConfigError as exc:

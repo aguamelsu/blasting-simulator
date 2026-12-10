@@ -33,13 +33,17 @@ from typing import Any
 import pyarrow.parquet as pq
 
 from . import SCHEMA_VERSION
-from .schemas import TABLES, empty_dataset, sort_key, to_arrow
+from . import schema_history as sh
+from .schema_history.migrate import migrate
+from .schemas import TABLES, empty_dataset, to_arrow
 
 log = logging.getLogger("abc_pipeline.store")
 
 CURRENT_FILE = "CURRENT.json"
 SNAPSHOT_DIR = "snapshots"
 TMP_PREFIX = ".tmp-"
+# A development database (schema 4.dev-*, see devstore.py) carries this marker; production code refuses it.
+DEV_MARKER = "DEVELOPMENT_DATABASE.json"
 
 Dataset = dict[str, list[dict[str, Any]]]
 
@@ -51,29 +55,15 @@ class PublishResult:
     previous_snapshot_id: str | None
 
 
-def _json_default(value: Any) -> str:
-    return value.isoformat() if hasattr(value, "isoformat") else str(value)
-
-
 def table_hash(name: str, rows: list[dict[str, Any]], columns: tuple[str, ...] | None = None) -> str:
-    """Content hash of a table. ``columns`` defaults to the current schema; validation of a historical snapshot
-    passes the columns that snapshot actually stored."""
+    """Content hash (frozen algorithm ``th1``) of a table of the current schema."""
     schema = TABLES[name]
-    columns = columns or schema.column_names
-    ordered = sorted(rows, key=lambda r: sort_key(schema, r))
-    payload = json.dumps(
-        [{c: r.get(c) for c in columns} for r in ordered],
-        sort_keys=True, default=_json_default, ensure_ascii=False,
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return sh.table_hash_th1(rows, columns or schema.column_names, schema.primary_key)
 
 
 def compute_snapshot_id(tables: Dataset) -> tuple[str, dict[str, str]]:
     hashes = {name: table_hash(name, tables.get(name, [])) for name in TABLES}
-    combined = hashlib.sha256(
-        (SCHEMA_VERSION + "|" + "|".join(f"{n}:{h}" for n, h in sorted(hashes.items()))).encode()
-    ).hexdigest()
-    return combined[:16], hashes
+    return sh.snapshot_id_sid1(SCHEMA_VERSION, hashes), hashes
 
 
 class SnapshotIntegrityError(RuntimeError):
@@ -92,9 +82,10 @@ class SnapshotIntegrityError(RuntimeError):
 # Schema versions this code can read, and the schema version in which each table first existed (default "1").
 # A table absent from a snapshot is legitimate ONLY if the snapshot's schema is older than the table's introduction
 # (explicit migration: it is initialised empty in memory and written on the next publication). Any other missing
-# table is corruption. Historical snapshots keep their own (older) column sets; those are accepted when every
-# stored column still exists in the current schema with the same type (columns added later read as NULL).
-SUPPORTED_SCHEMA_VERSIONS = ("1", "2", "3")
+# table is corruption. Every snapshot is validated against the FROZEN definition of its own schema version
+# (schema_history/v<N>.json): exact table set, exact columns/types/nullability, and the constraints that definition
+# knows. Development schemas (4.dev-*) are never supported here.
+SUPPORTED_SCHEMA_VERSIONS = sh.PRODUCTION_IDS
 TABLE_INTRODUCED_IN = {"engineering_assets": "3", "engineering_asset_occurrences": "3"}
 
 
@@ -122,6 +113,10 @@ def current_pointer(output_dir: Path) -> dict[str, Any] | None:
 
     Raises SnapshotIntegrityError for an invalid pointer, or when snapshots exist but the pointer is missing."""
     output_dir = Path(output_dir)
+    if (output_dir / DEV_MARKER).exists():
+        raise SnapshotIntegrityError(str(output_dir), [
+            f"{output_dir} is a DEVELOPMENT database ({DEV_MARKER}); production code never reads or publishes "
+            "development schemas - use abc_pipeline.devstore"])
     path = output_dir / CURRENT_FILE
     if not path.exists():
         snap_root = output_dir / SNAPSHOT_DIR
@@ -178,22 +173,26 @@ def validate_snapshot(base: Path, snapshot_id: str, *, deep: bool = True,
     if pointer_schema_version is not None and pointer_schema_version != version:
         problems.append(f"schema version mismatch: CURRENT.json says {pointer_schema_version}, manifest says {version}")
     if version not in SUPPORTED_SCHEMA_VERSIONS:
-        problems.append(f"unsupported schema version {version!r} (supported: {', '.join(SUPPORTED_SCHEMA_VERSIONS)})")
+        hint = " (a development schema: production code never reads it; use abc_pipeline.devstore)" \
+            if sh.is_development_id(version) else ""
+        problems.append(f"unsupported schema version {version!r} (supported: {', '.join(SUPPORTED_SCHEMA_VERSIONS)})"
+                        + hint)
         raise SnapshotIntegrityError(str(base), problems)
+    defn = sh.definition(version)  # frozen definition of THIS snapshot's schema (hash-verified)
 
     hashes, counts = man["table_hashes"], man["row_counts"]
-    recomputed = hashlib.sha256(
-        (version + "|" + "|".join(f"{n}:{h}" for n, h in sorted(hashes.items()))).encode()).hexdigest()[:16]
+    recomputed = sh.snapshot_id_sid1(version, hashes)
     if recomputed != snapshot_id:
         problems.append(f"snapshot identifier {snapshot_id} is not the hash of the manifest's table hashes ({recomputed})")
-    unknown = sorted(n for n in set(counts) | set(hashes) if n not in TABLES)
+    unknown = sorted(n for n in set(counts) | set(hashes) if n not in defn.tables)
     if unknown:
-        problems.append(f"manifest declares unknown tables: {unknown}")
+        problems.append(f"manifest declares tables that schema {version} does not define: {unknown}")
 
     columns: dict[str, tuple[str, ...]] = {}
     retired: dict[str, tuple[str, ...]] = {}
+    loaded: dict[str, list[dict[str, Any]]] = {}
     for name in required_tables(version):
-        schema = TABLES[name]
+        t = defn.tables[name]
         path = base / f"{name}.parquet"
         if name not in counts or name not in hashes:
             problems.append(f"{name}: required table is not declared in the manifest")
@@ -208,20 +207,15 @@ def validate_snapshot(base: Path, snapshot_id: str, *, deep: bool = True,
             problems.append(f"{name}: Parquet file is unreadable ({type(exc).__name__}: {exc})")
             continue
         columns[name] = tuple(file_schema.names)
-        if version == SCHEMA_VERSION:
-            if not file_schema.equals(schema.arrow_schema(), check_metadata=False):
-                problems.append(f"{name}: columns/types do not match the schema (expected {schema.arrow_schema().names}, "
-                                f"found {file_schema.names})")
-                continue
-        else:  # historical snapshot: columns it shares with the current schema must have identical types
-            expected = {f.name: f.type for f in schema.arrow_schema()}
-            bad = [f.name for f in file_schema if f.name in expected and f.type != expected[f.name]]
-            if bad:
-                problems.append(f"{name}: historical column types differ from the current schema: {bad}")
-                continue
-            gone = [f.name for f in file_schema if f.name not in expected]
-            if gone:  # columns of an older schema that no longer exist: readable, reported, dropped on migration
-                retired[name] = tuple(gone)
+        if not file_schema.equals(t.arrow_schema(), check_metadata=False):
+            what = "the schema" if version == SCHEMA_VERSION else f"the frozen schema-{version} definition"
+            problems.append(f"{name}: columns/types do not match {what} (expected "
+                            f"{[(f.name, str(f.type), f.nullable) for f in t.arrow_schema()]}, found "
+                            f"{[(f.name, str(f.type), f.nullable) for f in file_schema]})")
+            continue
+        gone = [c for c in t.column_names if c not in TABLES[name].column_names]
+        if gone:  # columns of an older schema that no longer exist: readable, reported, dropped on migration
+            retired[name] = tuple(gone)
         if nrows != counts[name]:
             problems.append(f"{name}: row count {nrows} differs from manifest {counts[name]}")
             continue
@@ -231,11 +225,18 @@ def validate_snapshot(base: Path, snapshot_id: str, *, deep: bool = True,
             except Exception as exc:
                 problems.append(f"{name}: Parquet data cannot be read ({type(exc).__name__}: {exc})")
                 continue
-            if table_hash(name, rows, columns[name]) != hashes[name]:
+            if sh.table_hash(defn, name, rows) != hashes[name]:
                 problems.append(f"{name}: content hash differs from the manifest (data altered or corrupted)")
+                continue
+            problems += [f"constraint: {e}" for e in sh.validate_rows(t, rows)]
+            loaded[name] = rows
+    if deep and not problems:
+        problems += [f"constraint: {e}" for e in sh.validate_foreign_keys(defn, loaded)]
     if problems:
         raise SnapshotIntegrityError(str(base), problems)
-    return {"schema_version": version, "tables": list(columns), "columns": columns, "retired_columns": retired}
+    return {"schema_version": version, "tables": list(columns), "columns": columns, "retired_columns": retired,
+            "definition_sha256": defn.sha256, "definition_provenance": defn.provenance.get("method"),
+            "unenforced_constraints": defn.unknown_constraints()}
 
 
 def validate_current(output_dir: Path, *, deep: bool = True) -> dict[str, Any] | None:
@@ -258,20 +259,19 @@ def load_current(output_dir: Path) -> Dataset | None:
     if info is None:
         return None
     base = snapshot_path(output_dir, info["snapshot_id"])
-    tables = empty_dataset()  # tables introduced after the snapshot's schema stay empty (migration)
-    for name in info["tables"]:
-        rows = pq.read_table(base / f"{name}.parquet").to_pylist()
-        for col in info["retired_columns"].get(name, ()):  # present only in an older schema; snapshot itself untouched
+    data = {name: pq.read_table(base / f"{name}.parquet").to_pylist() for name in info["tables"]}
+    if info["schema_version"] == SCHEMA_VERSION:
+        tables = empty_dataset()
+        tables.update(data)
+        return tables
+    # Explicit, deterministic migration between frozen definitions (schema_history/migrate.py); the snapshot on disk
+    # is untouched. Columns of an older schema that no longer exist are reported and not carried over; columns and
+    # tables added later start NULL / empty.
+    tables, report = migrate(data, info["schema_version"], SCHEMA_VERSION)
+    for name, cols in report.retired_columns.items():
+        for col in cols:
             log.warning("Migration: column %s.%s no longer exists in schema %s and is not carried over",
                         name, col, SCHEMA_VERSION)
-            for r in rows:
-                r.pop(col, None)
-        missing =[c for c in TABLES[name].column_names if c not in info["columns"][name]]
-        if missing:  # columns added by a later schema read as NULL
-            for r in rows:
-                for c in missing:
-                    r[c] = None
-        tables[name] = rows
     return tables
 
 

@@ -224,13 +224,20 @@ def test_unsupported_schema_version_fails_safely(db):
 
 # ---------------- legitimate schema migration ----------------
 def make_v2_snapshot(out):
-    """A genuine older-schema snapshot: no tables introduced in schema 3, manifest/pointer/id consistent with it."""
+    """A genuine older-schema snapshot, exactly as the frozen schema-2 definition describes it: no tables introduced in
+    schema 3, the schema-2 column set of every table, manifest/pointer/id consistent with it."""
+    from abc_pipeline import schema_history as sh
+    v2 = sh.definition("2")
     res = store.publish(out, dataset("E1", "E2"), "seed")
     src = out / "snapshots" / res.snapshot_id
     man = json.loads((src / "manifest.json").read_text())
     for name in store.TABLE_INTRODUCED_IN:
         (src / f"{name}.parquet").unlink()
         del man["row_counts"][name], man["table_hashes"][name]
+    for name, t in v2.tables.items():                             # rewrite each table with its schema-2 columns
+        rows = pq.read_table(src / f"{name}.parquet").to_pylist()
+        pq.write_table(sh.to_arrow(t, rows), src / f"{name}.parquet")
+        man["table_hashes"][name] = sh.table_hash(v2, name, rows)
     man["schema_version"] = "2"
     new_id = hashlib.sha256(("2|" + "|".join(f"{n}:{h}" for n, h in sorted(man["table_hashes"].items()))).encode()).hexdigest()[:16]
     man["snapshot_id"] = new_id

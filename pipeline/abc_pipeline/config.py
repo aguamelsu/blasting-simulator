@@ -18,6 +18,11 @@ PIPELINE_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_RAW_DIR = PIPELINE_ROOT / "raw_data"
 DEFAULT_OUTPUT_DIR = PIPELINE_ROOT / "data"
 DEFAULT_CONFIG_FILE = PIPELINE_ROOT / "pipeline.toml"
+DEFAULT_DECISIONS_DIR = PIPELINE_ROOT / "decisions"
+DEFAULT_GOVERNANCE_DIR = PIPELINE_ROOT / "governance"
+# Environment variables naming locally synchronised cloud folders: the operational ledger must not live there
+# (a sync client may create conflict copies or partial files). Backups MAY target such a folder later.
+SYNC_ROOT_ENV = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
 ENV_PREFIX = "ABC_PIPELINE_"
 
 _TRUE = {"1", "true", "yes", "on"}
@@ -50,6 +55,13 @@ class Config:
     # Safety guard: abort if the raw root is empty but processed data exist.
     allow_empty_root: bool = False
     log_level: str = "INFO"
+    # Governance (M4B): operational decision ledger and authority registry. Outside the output directory, so
+    # rebuilding or deleting the database can never destroy governance records.
+    decisions_dir: Path = DEFAULT_DECISIONS_DIR
+    governance_dir: Path = DEFAULT_GOVERNANCE_DIR
+    # Development databases and backup targets that witness committed governance states (restoration must contain
+    # every head they reference; initialisation refuses when they show a previous state).
+    governance_witness_dirs: tuple[Path, ...] = ()
 
 
 def _expand(value: Any, base: Path | None = None) -> Path:
@@ -85,8 +97,13 @@ def _apply(cfg: Config, values: Mapping[str, Any], base: Path | None) -> Config:
     for key, value in values.items():
         if value is None:
             continue
-        if key in ("raw_dir", "output_dir"):
+        if key in ("raw_dir", "output_dir", "decisions_dir", "governance_dir"):
             updates[key] = _expand(value, base)
+        elif key == "governance_witness_dirs":
+            items = value.split(os.pathsep) if isinstance(value, str) else value
+            if not isinstance(items, (list, tuple)):
+                raise ConfigError("governance_witness_dirs: expected a list of directories")
+            updates[key] = tuple(_expand(v, base) for v in items if str(v).strip())
         elif key in ("require_ready_marker", "allow_empty_root"):
             updates[key] = _to_bool(value, key)
         elif key == "settle_seconds":
@@ -102,6 +119,29 @@ def _apply(cfg: Config, values: Mapping[str, Any], base: Path | None) -> Config:
     return replace(cfg, **updates)
 
 
+def _nested(a: Path, b: Path) -> bool:
+    return a == b or a in b.parents or b in a.parents
+
+
+def governance_location_problems(cfg: Config, env: Mapping[str, str] | None = None) -> list[str]:
+    """The operational ledger/registry must not live in or around the output or raw directory, nor inside a
+    synchronised cloud folder."""
+    env = os.environ if env is None else env
+    problems = []
+    for name in ("decisions_dir", "governance_dir"):
+        path = getattr(cfg, name)
+        for other in ("output_dir", "raw_dir"):
+            if _nested(path, getattr(cfg, other)):
+                problems.append(f"{name} ({path}) must not be the same as or nested with {other} "
+                                f"({getattr(cfg, other)}): rebuilding the database must never touch governance records")
+        for var in SYNC_ROOT_ENV:
+            root = env.get(var)
+            if root and _nested(path, Path(os.path.normpath(root))):
+                problems.append(f"{name} ({path}) is inside the synchronised folder {root} (env {var}); the "
+                                "operational ledger must be on a local, unsynchronised disk (backups may go there)")
+    return problems
+
+
 def _validate(cfg: Config) -> Config:
     raw, out = cfg.raw_dir, cfg.output_dir
     if raw == out or raw in out.parents or out in raw.parents:
@@ -109,6 +149,9 @@ def _validate(cfg: Config) -> Config:
             "output_dir and raw_dir must not be the same or nested "
             f"(raw_dir={raw}, output_dir={out}); the raw directory is read-only."
         )
+    governance_problems = governance_location_problems(cfg)
+    if governance_problems:
+        raise ConfigError("; ".join(governance_problems))
     if not cfg.ready_marker_name or any(c in cfg.ready_marker_name for c in "/\\"):
         raise ConfigError("ready_marker_name must be a plain file name")
     if cfg.log_level.upper() not in ("DEBUG", "INFO", "WARNING", "ERROR"):
@@ -143,6 +186,7 @@ def load_config(
         for name in (
             "raw_dir", "output_dir", "require_ready_marker",
             "ready_marker_name", "settle_seconds", "allow_empty_root", "log_level",
+            "decisions_dir", "governance_dir", "governance_witness_dirs",
         )
     }
     env_values["profile"] = env.get(ENV_PREFIX + "PROFILE")
