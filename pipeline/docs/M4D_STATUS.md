@@ -2,7 +2,7 @@
 
 **State: APPROVED by the independent reviewer on 2026-12-11 (revision R3: R2 plus the localized D06 correction).
 M4D is closed; no further corrective cycle is required.** Findings D01-D06 are closed or accepted within the limitations
-documented below. M4E is not authorised and not started.
+documented below. M4E was authorised afterwards and approved (see `M4E_STATUS.md`).
 
 ## Final versions (preserve after the checkpoint)
 | Item | Value |

@@ -139,7 +139,7 @@ Event-level transcriptions (e.g. spreadsheet cells) stay `deployment_unresolved`
 M4D (`4.dev-m4d.2`) adds `recording_evidence_links` (every measurement, waveform, transcription and derived value ->
 candidate recording group and document, or why none) and `comparison_identity_applicability` (whether a comparison's
 items may be read as one acquisition given the identity in effect). cm3 and its numerical results are unchanged: the
-applicability is a separate, current scientific judgement. M4E must consume the effective identity and this applicability, not merely numerical verification decisions. Established recording identity may still require an
+applicability is a separate, current scientific judgement. M4E consumes the effective identity and this applicability, not merely numerical verification decisions (an inconsistent comparison is dispositioned only by a rejection, a not-applicable decision, or a verification the current identity supports; `ELIGIBILITY.md` section 7). Established recording identity may still require an
 engineering decision (`M4D_STATUS.md`).
 
 ## Pairing and dependence

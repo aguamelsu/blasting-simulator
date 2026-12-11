@@ -127,6 +127,14 @@ the identity in effect does not support, and refuses `recording_identity` decisi
 evidence cannot be verified). Upstream `event_association` decisions gate every effective deployment association. See
 `M4D_STATUS.md`.
 
+**fp4 (M4E).** fp3 unchanged plus prediction evidence (`predictions`, `prediction_pairings`); adds the target kind
+`prediction_pair` for the existing `prediction_pairing` dimension (verify = this prediction is for this deployment, reject =
+it is not; the evidence is the pairing, its prediction, the paired deployment and instrument, every recording of that
+deployment with the identity rule set, and the other pairings of the prediction). A prediction is a benchmark, never a
+measurement. Eligibility results are derived from decisions and are never evidence; there is no eligibility decision and no
+manual override. fp1-fp3 decisions keep their interpretation. A policy selects fp4 with `fingerprint_version = "fp4"`.
+See `ELIGIBILITY.md` and `M4E_STATUS.md`.
+
 ## Lifecycle matrix (tested in `tests/test_governance_engine.py`)
 | Situation | Earlier decision | Dimension state | Cleared by |
 |---|---|---|---|

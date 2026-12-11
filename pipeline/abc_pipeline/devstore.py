@@ -54,6 +54,9 @@ from .governance.fingerprint import EvidenceContext
 from .governance.records import parse_utc
 from .governance.store import GovernanceError, GovernanceState, GovernanceStore, parse_head
 from .governance.tables import DEV_SCHEMA_ID as M4B_DEV_SCHEMA_ID, GOVERNANCE_TABLES
+from .eligibility import evaluate as m4e
+from .eligibility.tables import (DERIVED_TABLE_NAMES as M4E_DERIVED, INPUT_TABLE_NAMES as M4E_INPUT,
+                                 M4E_DEV_SCHEMA_ID, M4E_TABLE_NAMES)
 from .identity import recordings as m4d
 from .identity.tables import (EVIDENCE_TABLE_NAMES as M4D_EVIDENCE_TABLES, M4D_DEV_SCHEMA_ID, M4D_TABLE_NAMES,
                               SUPERSEDED_M4D_SCHEMA_IDS)
@@ -61,8 +64,8 @@ from .measurement import compare as m4c
 from .measurement.tables import M4C_DEV_SCHEMA_ID, M4C_TABLE_NAMES, SUPERSEDED_M4C_SCHEMA_IDS
 from .store import CURRENT_FILE, DEV_MARKER, SNAPSHOT_DIR, TMP_PREFIX
 
-DEV_SCHEMA_ID = M4D_DEV_SCHEMA_ID                              # written by publish()
-SUPPORTED_DEV_SCHEMAS = (M4B_DEV_SCHEMA_ID, M4C_DEV_SCHEMA_ID, M4D_DEV_SCHEMA_ID)  # readable and verifiable
+DEV_SCHEMA_ID = M4E_DEV_SCHEMA_ID                              # written by publish()
+SUPPORTED_DEV_SCHEMAS = (M4B_DEV_SCHEMA_ID, M4C_DEV_SCHEMA_ID, M4D_DEV_SCHEMA_ID, M4E_DEV_SCHEMA_ID)  # readable
 GOVERNANCE_TABLE_NAMES = tuple(t.name for t in GOVERNANCE_TABLES)
 
 
@@ -350,6 +353,8 @@ def _governance_consistency(man: dict[str, Any], data: dict[str, list[dict[str, 
     defn = sh.definition(man["schema_version"])
     if all(n in defn.tables for n in M4D_TABLE_NAMES):
         rebuilt.update(m4d.apply({n: data[n] for n in M4D_EVIDENCE_TABLES}, evidence, ev, st.decisions.records))
+    if all(n in defn.tables for n in M4E_TABLE_NAMES):
+        rebuilt.update(m4e.build(evidence, evidence, {**{n: data[n] for n in M4D_EVIDENCE_TABLES}, **rebuilt}, ev))
     for name, rows in rebuilt.items():
         if sh.table_hash(defn, name, rows) != sh.table_hash(defn, name, data[name]):
             problems.append(f"{name}: stored rows are not what the stored governance lines and evidence produce")
@@ -410,6 +415,8 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
                                                f"({pointer['rollback_reason']}); pass unpin=True to publish"])
     defn = sh.definition(schema_id)
     base_tables = {n: [dict(r) for r in dataset.get(n, [])] for n in _base_names()}
+    if all(n in defn.tables for n in M4E_TABLE_NAMES):                 # evidence inputs (empty unless supplied)
+        base_tables.update({n: [dict(r) for r in dataset.get(n, [])] for n in M4E_INPUT})
     if all(n in defn.tables for n in M4C_TABLE_NAMES):
         base_tables.update(m4c.build(base_tables))
     identity = all(n in defn.tables for n in M4D_TABLE_NAMES)
@@ -420,6 +427,8 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
     if identity:
         tables.update(m4d.apply({n: base_tables[n] for n in M4D_EVIDENCE_TABLES}, base_tables, ev,
                                 st.decisions.records))
+    if all(n in defn.tables for n in M4E_TABLE_NAMES):
+        tables.update(m4e.build(base_tables, base_tables, tables, ev))
     errors = [e for n, t in defn.tables.items() for e in sh.validate_rows(t, tables[n])]
     errors += sh.validate_foreign_keys(defn, tables)
     if errors:

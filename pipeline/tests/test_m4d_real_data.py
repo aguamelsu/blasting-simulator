@@ -60,8 +60,8 @@ def test_identity_invariants_hold_on_production_evidence(prod):
 def test_m4d_development_snapshot_of_production_evidence(prod, tmp_path):
     st = new_store(tmp_path, Clock()).read_state()
     dev = devstore.init_dev_database(tmp_path / "devdb", production_output_dir=DEFAULT_OUTPUT_DIR)
-    r1 = devstore.publish(dev, prod, st, "private-m4d", production_output_dir=DEFAULT_OUTPUT_DIR)
-    r2 = devstore.publish(dev, prod, st, "private-m4d-2", production_output_dir=DEFAULT_OUTPUT_DIR)
+    r1 = devstore.publish(dev, prod, st, "private-m4d", production_output_dir=DEFAULT_OUTPUT_DIR, schema_id=M4D_DEV_SCHEMA_ID)
+    r2 = devstore.publish(dev, prod, st, "private-m4d-2", production_output_dir=DEFAULT_OUTPUT_DIR, schema_id=M4D_DEV_SCHEMA_ID)
     assert r1.snapshot_id == r2.snapshot_id and r2.changed is False
     info = devstore.inspect(dev)
     assert info["manifest"]["schema_version"] == M4D_DEV_SCHEMA_ID

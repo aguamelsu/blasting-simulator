@@ -41,7 +41,7 @@ evidence is reported, never merged. Documents of a group with a different basis 
 members, not statements. An explicit `recording_identity` decision (verify = one acquisition, reject = separate
 acquisitions) resolves an ambiguous group without touching the evidence. Association with a receiver deployment is a
 claim resolved through governance, never an overwritten column, and never rests on an unestablished identity. See
-`M4D_STATUS.md`.
+`M4D_STATUS.md`. M4E consumes these tables unchanged (`ELIGIBILITY.md` section 7); eligibility never edits identity.
 
 ## Assets
 

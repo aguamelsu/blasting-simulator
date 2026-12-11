@@ -1,5 +1,8 @@
 # Research eligibility and quality dimensions
 
+> **M4E approved at the development stage (rule set `er1`, development-only):** the requirement below is realised by purpose-specific, versioned
+> eligibility rules (`er1`) described in `ELIGIBILITY.md`; this file keeps the original requirement.
+
 ## Requirement (recorded for Milestone 4)
 
 * A **provisional** event association must **not** prevent ingestion, document retrieval, or explicitly

@@ -26,6 +26,11 @@ decision is always re-evaluated with the version it names, so fp1 decisions are 
 evidence links, the evidence-origin (legacy) association claims and the identity rule set; it adds the target kind
 ``recording`` for deployment identity and event association. Decision-derived identity state (decision claims,
 effective associations, minted deployments) is never evidence. fp1 and fp2 decisions are never affected by fp3.
+
+``fp4`` (M4E) is fp3 unchanged plus the prediction evidence (``predictions``, ``prediction_pairings``); it adds the
+target kind ``prediction_pair`` for the ``prediction_pairing`` dimension (a prediction is a benchmark, never a
+measurement). Eligibility results are derived from decisions and are never evidence. fp1-fp3 decisions are never
+affected by fp4.
 """
 
 from __future__ import annotations
@@ -86,7 +91,7 @@ SUPPORTED: dict[str, tuple[str, ...]] = {
     "geographic_verification": ("event", "deployment"),
     "timestamp_verification": ("event", "waveform"),
     "waveform_integrity": ("waveform",),
-    "prediction_pairing": (),          # predictions exist from M4E; decisions on it are not yet possible
+    "prediction_pairing": (),          # fp1-fp3: no prediction evidence; fp4 (M4E) selects target kind prediction_pair
 }
 
 SELECTORS = {
@@ -182,7 +187,7 @@ SELECTORS_FP2_ADDED = {
 # --------------------------------------------------------------------------- #
 # fp3 (M4D): fp2 unchanged + recording identity and association evidence
 # --------------------------------------------------------------------------- #
-VERSIONS = ("fp1", "fp2", "fp3")
+VERSIONS = ("fp1", "fp2", "fp3", "fp4")
 FP3_COLUMNS: dict[str, tuple[str, ...]] = {
     # excluded: measurement_count (more extracted values of the same recording do not change its identity) and the
     # pipeline's explanation texts (event_association_basis, link_basis)
@@ -223,6 +228,22 @@ SELECTORS_FP3_ADDED = {
 }
 
 
+# --------------------------------------------------------------------------- #
+# fp4 (M4E): fp3 unchanged + prediction and pairing evidence
+# --------------------------------------------------------------------------- #
+FP4_COLUMNS: dict[str, tuple[str, ...]] = {
+    "prediction": ("prediction_id", "prediction_origin", "provider_label", "independence_status", "source_id",
+                   "event_id", "locator", "quantity_id", "value_text", "value_original_f64", "unit_original",
+                   "target_description"),
+    "prediction_pairing": ("pairing_id", "prediction_id", "deployment_id", "pairing_basis", "source_id", "locator"),
+}
+SUPPORTED_FP4: dict[str, tuple[str, ...]] = {**SUPPORTED_FP3, "prediction_pairing": ("prediction_pair",)}
+SELECTORS_FP4_ADDED = {
+    "prediction_pairing/prediction_pair": "the pairing claim; its prediction (origin, independence, quantity, value, "
+                                          "unit); the paired deployment and instrument; every recording of that "
+                                          "deployment with the identity rule set; the other pairings of the prediction"}
+
+
 def supported_kinds(version: str | None, dimension: str) -> tuple[str, ...]:
     """Target kinds a fingerprint version can select for a dimension (version None: any known version)."""
     if version == "fp1":
@@ -231,9 +252,11 @@ def supported_kinds(version: str | None, dimension: str) -> tuple[str, ...]:
         return SUPPORTED_FP2.get(dimension, ())
     if version == "fp3":
         return SUPPORTED_FP3.get(dimension, ())
+    if version == "fp4":
+        return SUPPORTED_FP4.get(dimension, ())
     if version is None:
         return tuple(dict.fromkeys(SUPPORTED.get(dimension, ()) + SUPPORTED_FP2.get(dimension, ())
-                                   + SUPPORTED_FP3.get(dimension, ())))
+                                   + SUPPORTED_FP3.get(dimension, ()) + SUPPORTED_FP4.get(dimension, ())))
     return ()
 
 
@@ -251,6 +274,17 @@ def fp3_definition() -> dict[str, Any]:
             "derived_tables": "recordings / recording_evidence_links of the evidence dataset (computed with the identity "
                               "rule set when the dataset does not carry them); association claims of origin "
                               "legacy_schema3 only; nothing derived from decisions"}
+
+
+def fp4_definition() -> dict[str, Any]:
+    return {"version": "fp4", "extends": "fp3 (columns, selectors, identity and comparison evidence unchanged)",
+            "fp3_definition_sha256": canonical.sha256_hex(canonical.dumps(fp3_definition())),
+            "root": "fp4: + sha256(cj1({target: [dimension, target_kind, target_key], items: sorted [kind, stable_id, "
+                    "content_hash]}))",
+            "columns_added": {k: list(v) for k, v in FP4_COLUMNS.items()},
+            "supported": {k: list(v) for k, v in SUPPORTED_FP4.items()}, "selectors_added": SELECTORS_FP4_ADDED,
+            "evidence_tables": "predictions / prediction_pairings of the evidence dataset (empty when absent); "
+                               "nothing derived from decisions or from eligibility results"}
 
 
 def fp2_definition() -> dict[str, Any]:
@@ -366,6 +400,8 @@ class EvidenceContext:
         self.geometry = defaultdict(list)
         for r in g("event_geometry"):
             self.geometry[r["event_id"]].append(r)
+        self.predictions = {r["prediction_id"]: r for r in g("predictions")}
+        self.pairings = {r["pairing_id"]: r for r in g("prediction_pairings")}
 
     # ------------------------------------------------------------------ targets
     def target_row(self, kind: str, key: str) -> dict[str, Any] | None:
@@ -393,6 +429,8 @@ class EvidenceContext:
             return self._m4c()["comparisons"].get(key)
         if kind in ("recording", "recording_identity"):
             return self._m4d()["recordings"].get(key)
+        if kind == "prediction_pair":
+            return self.pairings.get(key)
         return None
 
     def target_event(self, kind: str, key: str) -> str | None:
@@ -401,6 +439,8 @@ class EvidenceContext:
             return None
         if kind == "comparison":
             return row["event_id"]
+        if kind == "prediction_pair":
+            return self.predictions.get(row["prediction_id"], {}).get("event_id")
         if kind in ("measurement", "reconciliation"):
             dep = self.deployments.get(row["deployment_id"])
             return dep["event_id"] if dep else None
@@ -777,6 +817,28 @@ class EvidenceContext:
             items += [x["rules"]] + self._item_identity(c["item_a_id"]) + self._item_identity(c["item_b_id"])
         return items
 
+    # ------------------------------------------------------------------ fp4 (M4E)
+    def select_fp4(self, dimension: str, kind: str, key: str) -> list[dict[str, str]] | None:
+        if dimension not in SUPPORTED_FP4 or kind not in SUPPORTED_FP4[dimension]:
+            raise UnsupportedTarget(f"fp4 has no selector for dimension {dimension!r} on target kind {kind!r}")
+        if kind != "prediction_pair":
+            return self.select_fp3(dimension, kind, key)
+        row = self.pairings.get(key)
+        pred = self.predictions.get(row["prediction_id"]) if row else None
+        if row is None or pred is None:
+            return None
+        x = self._m4d()
+        items = [{"kind": "prediction_pairing", "stable_id": key,
+                  "content_hash": content_hash({c: row.get(c) for c in FP4_COLUMNS["prediction_pairing"]})},
+                 {"kind": "prediction", "stable_id": pred["prediction_id"],
+                  "content_hash": content_hash({c: pred.get(c) for c in FP4_COLUMNS["prediction"]})}, x["rules"]]
+        items += [{"kind": "prediction_pairing", "stable_id": o["pairing_id"],
+                   "content_hash": content_hash({c: o.get(c) for c in FP4_COLUMNS["prediction_pairing"]})}
+                  for o in self.pairings.values() if o["prediction_id"] == row["prediction_id"]]
+        items += self._deployment(row["deployment_id"])
+        items += [i for rid in x["by_dep"].get(row["deployment_id"], []) for i in self._recording_items(rid)]
+        return items
+
     def identity_tables(self, evaluation: Any, records: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
         """The decision-applied identity tables for a lifecycle evaluation of ``records`` (new-decision guard and
         tools). Evidence is this context's own; nothing is written anywhere."""
@@ -797,6 +859,8 @@ class EvidenceContext:
             items = self.select_fp2(dimension, kind, key)
         elif version == "fp3":
             items = self.select_fp3(dimension, kind, key)
+        elif version == "fp4":
+            items = self.select_fp4(dimension, kind, key)
         else:
             raise UnsupportedTarget(f"unknown fingerprint version {version!r}")
         if items is None:

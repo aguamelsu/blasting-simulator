@@ -93,7 +93,7 @@ def test_fp1_and_fp2_interpretations_are_unchanged():
     assert ctx.fingerprint("fp2", DI, "deployment", d["deployments"][0]["deployment_id"]).fingerprint == \
         FP2_GOLDEN_DEPLOYMENT
     h = definition_hashes()
-    assert {k: h[k] for k in DEFINITION_HASHES} == DEFINITION_HASHES and set(h) == {"am1", "lc1", "fp1", "fp2", "fp3"}
+    assert {k: h[k] for k in DEFINITION_HASHES} == DEFINITION_HASHES and set(h) == {"am1", "lc1", "fp1", "fp2", "fp3", "fp4"}
     rid = identity(d)["recordings"][0]["recording_id"]
     for v in ("fp1", "fp2"):
         with pytest.raises(UnsupportedTarget):
@@ -703,11 +703,11 @@ def test_m4d_publication_is_reproducible_and_preserves_evidence_and_m4c(env, tmp
     b, dep, r1, r2 = two_recordings()
     d = b.d
     frozen = deep(d)
-    a = pub(dev, d, store, "r1")
-    assert d == frozen and pub(dev, d, store, "r2").changed is False
-    assert pub(dev, {n: list(reversed(r)) for n, r in d.items()}, store, "r3").snapshot_id == a.snapshot_id
+    a = pub(dev, d, store, "r1", schema_id=M4D)
+    assert d == frozen and pub(dev, d, store, "r2", schema_id=M4D).changed is False
+    assert pub(dev, {n: list(reversed(r)) for n, r in d.items()}, store, "r3", schema_id=M4D).snapshot_id == a.snapshot_id
     dev2 = devstore.init_dev_database(tmp_path / "devdb2", production_output_dir=tmp_path / "prod")
-    assert pub(dev2, d, store, "x").snapshot_id == a.snapshot_id
+    assert pub(dev2, d, store, "x", schema_id=M4D).snapshot_id == a.snapshot_id
     info = devstore.inspect(dev)
     assert info["manifest"]["schema_version"] == M4D
     tables, defn = info["tables"], sh.definition(M4D)
@@ -784,7 +784,7 @@ def test_historical_m4c_snapshots_remain_inspectable_alongside_m4d(env):
     store, dev = env
     d = standard()
     old = pub(dev, d, store, "r1", schema_id=M4C)
-    new = pub(dev, d, store, "r2")
+    new = pub(dev, d, store, "r2", schema_id=M4D)
     i_old, i_new = devstore.inspect(dev, old.snapshot_id), devstore.inspect(dev, new.snapshot_id)
     assert i_old["manifest"]["schema_version"] == M4C and not set(M4D_TABLE_NAMES) & set(i_old["tables"])
     assert i_new["manifest"]["schema_version"] == M4D
@@ -792,4 +792,4 @@ def test_historical_m4c_snapshots_remain_inspectable_alongside_m4d(env):
         assert i_old["tables"][n] == i_new["tables"][n]
     devstore.rollback(dev, old.snapshot_id, reason="synthetic rollback to an M4C snapshot")
     assert devstore.read_pointer(dev)["snapshot_id"] == old.snapshot_id
-    assert pub(dev, d, store, "r3", unpin=True).snapshot_id == new.snapshot_id
+    assert pub(dev, d, store, "r3", unpin=True, schema_id=M4D).snapshot_id == new.snapshot_id

@@ -27,7 +27,10 @@ comparisons (development schema `4.dev-m4c.2`, rule set `cm3`, fingerprint `fp2`
 and `docs/M4C_STATUS.md`.
 **M4D (approved 2026-12-11, revision R3):** physical recording and receiver-deployment identity (development
 schema `4.dev-m4d.2`, identity rule set `id2`, fingerprint `fp3`; recordings are candidate groups until established).
-Production unchanged. See `docs/M4D_STATUS.md`. M4E is not yet authorised.
+Production unchanged. See `docs/M4D_STATUS.md`.
+**M4E (approved by the independent reviewer, Revision R2, development stage):** purpose-specific research eligibility (development schema
+`4.dev-m4e.1`, rule set `er1` - development-only, not final scientific approval, fingerprint `fp4`). There is no universal eligible flag; every
+result belongs to one purpose and grain. See `docs/ELIGIBILITY.md` and `docs/M4E_STATUS.md`. **Milestone 4 is complete**; M5 is not begun.
 
 **Validation status of the Instantel full-header CSV extractor:** both CSV variants are supported, but the
 full-header variant has been validated on *synthetic* files only. It is not validated on real data until a
