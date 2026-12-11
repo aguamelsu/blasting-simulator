@@ -119,7 +119,8 @@ def write_definition(schema_id: str, data: bytes, path: Path) -> None:
     elif path.read_bytes() != data:
         raise SchemaDefinitionError(f"{path} exists with different content")
     hashes[schema_id] = digest
-    hashes_path.write_text(json.dumps(hashes, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    # exact bytes with LF line ends: write_text would translate to CRLF on Windows (the file is -text, see .gitattributes)
+    hashes_path.write_bytes((json.dumps(hashes, indent=1, sort_keys=True) + "\n").encode("utf-8"))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -9,6 +9,8 @@ Each schema version has one frozen, machine-readable definition in `abc_pipeline
 | `2` | released (frozen) | 14 | reconstructed from snapshots `573b75b238528859`, `d083179d74e33b60` | as v1 |
 | `3` | released (frozen) | 16 | generated from `abc_pipeline/schemas.py` at commit `3408572`; reproduces snapshot `52afa2fb49728ad2` | all known and enforced |
 | `4.dev-m4b.1` | **development** | 23 | v3 tables unchanged + 7 governance tables (`governance/tables.py`) | all known and enforced |
+| `4.dev-m4c.1` | development, **superseded** | 26 | first M4C review candidate (rule set cm1): `4.dev-m4b.1` + `measurement_characteristics`, `comparison_methods`, `comparisons`. Frozen and unchanged; never published to a persistent database; not read or written by `devstore` | all known and enforced |
+| `4.dev-m4c.2` | **development** (current) | 26 | `4.dev-m4b.1` unchanged + the three M4C tables with the corrected vocabulary (provisional associations, `derived_precision_bound`; introduced with rule set cm2, now computed with cm3 - table definitions unchanged; `measurement/tables.py`, see `MEASUREMENT_COMPARISON.md`) | all known and enforced |
 
 Reconstruction was verified: recomputing every table hash (th1) and snapshot id (sid1) from the reconstructed
 definitions reproduces the stored values exactly. Differences recorded in the definitions: v1 `deployments.firmware_version`,

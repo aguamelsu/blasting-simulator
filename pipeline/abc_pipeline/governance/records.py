@@ -34,7 +34,7 @@ PREFIX = {"genesis": "gen_", "decision": "dec_", "recovery": "rcv_"}
 ENVELOPE_KEYS = ("log", "log_id", "seq", "prev_hash", "record_type", "entry_id", "recorded_at_utc", "body",
                  "record_hash")
 TARGET_KINDS = ("event", "source", "source_event", "deployment", "measurement", "waveform", "reconciliation",
-                "assertion", "prediction_pair")
+                "assertion", "prediction_pair", "comparison")       # comparison: M4C, selectable from fp2 on
 HEX64 = re.compile(r"[0-9a-f]{64}")
 TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z")
 PERSON_ID = re.compile(r"[a-z0-9][a-z0-9_.-]{2,63}")

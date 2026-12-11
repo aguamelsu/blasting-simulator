@@ -91,7 +91,7 @@ def test_deterministic_publication(env, tmp_path):
     dev2 = devstore.init_dev_database(tmp_path / "devdb2", production_output_dir=tmp_path / "prod")
     assert publish(dev2, d, store, "other").snapshot_id == a.snapshot_id
     man = json.loads((devstore.snapshot_path(dev, a.snapshot_id) / "manifest.json").read_text())
-    assert man["schema_version"] == DEV_SCHEMA_ID and man["schema_status"] == "development"
+    assert man["schema_version"] == devstore.DEV_SCHEMA_ID and man["schema_status"] == "development"   # current (M4C)
     assert man["governance"]["state_hash"] == store.read_state().state_hash
     assert set(man["governance"]["definitions"]) == {"am1", "lc1", "fp1"}
 

@@ -1,4 +1,10 @@
-"""Isolated DEVELOPMENT databases for the M4B development schema ``4.dev-m4b.1`` (M4B.4).
+"""Isolated DEVELOPMENT databases for the M4 development schemas (M4B.4; M4C).
+
+New snapshots are written with the current development schema ``4.dev-m4c.2`` (= ``4.dev-m4b.1`` + the three M4C
+measurement-comparison tables, computed from the snapshot's own schema-3 tables by ``measurement.compare``). Snapshots
+written under ``4.dev-m4b.1`` stay readable and verifiable under their own frozen definition. ``4.dev-m4c.1`` (the
+superseded first M4C review candidate, rule set cm1, never published to a persistent database) stays frozen in the
+schema history but is not read or written here: its rule set is no longer implemented.
 
 Production stays at schema 3 (``store.py`` / ``pipeline/data``). A development database is a separate directory
 marked by ``DEVELOPMENT_DATABASE.json``; production code refuses such a directory and this module refuses the
@@ -44,10 +50,19 @@ from .governance.engine import evaluate
 from .governance.fingerprint import EvidenceContext
 from .governance.records import parse_utc
 from .governance.store import GovernanceError, GovernanceState, GovernanceStore, parse_head
-from .governance.tables import DEV_SCHEMA_ID, GOVERNANCE_TABLES
+from .governance.tables import DEV_SCHEMA_ID as M4B_DEV_SCHEMA_ID, GOVERNANCE_TABLES
+from .measurement import compare as m4c
+from .measurement.tables import M4C_DEV_SCHEMA_ID, M4C_TABLE_NAMES, SUPERSEDED_M4C_SCHEMA_IDS
 from .store import CURRENT_FILE, DEV_MARKER, SNAPSHOT_DIR, TMP_PREFIX
 
+DEV_SCHEMA_ID = M4C_DEV_SCHEMA_ID                              # written by publish()
+SUPPORTED_DEV_SCHEMAS = (M4B_DEV_SCHEMA_ID, M4C_DEV_SCHEMA_ID)  # readable and verifiable
 GOVERNANCE_TABLE_NAMES = tuple(t.name for t in GOVERNANCE_TABLES)
+
+
+def _base_names() -> tuple[str, ...]:
+    """The 16 schema-3 evidence tables carried unchanged by every development snapshot."""
+    return tuple(sh.definition("3").tables)
 POINTER_KEYS = ("snapshot_id", "previous_snapshot_id", "published_by_run_id", "schema_version", "pinned",
                 "rolled_back_from", "rollback_reason")
 
@@ -87,7 +102,7 @@ def init_dev_database(path: Path, *, production_output_dir: Path = DEFAULT_OUTPU
     marker = path / DEV_MARKER
     if not marker.exists():
         marker.write_text(json.dumps({"schema_id": DEV_SCHEMA_ID, "status": "development",
-                                      "note": "Isolated M4B development database. Never production."}, indent=1),
+                                      "note": "Isolated M4 development database. Never production."}, indent=1),
                           encoding="utf-8")
     return path
 
@@ -214,16 +229,19 @@ def validate_snapshot(base: Path, snapshot_id: str, *, deep: bool = True,
             problems.append(f"manifest.json: field {key!r} is missing")
     if problems:
         raise DevStoreError(str(base), problems)
-    if man["schema_version"] != DEV_SCHEMA_ID or man["schema_status"] != "development":
-        raise DevStoreError(str(base), [f"schema {man['schema_version']!r} ({man['schema_status']}) is not the "
-                                        f"development schema {DEV_SCHEMA_ID} this code reads"])
-    defn = sh.definition(DEV_SCHEMA_ID)
+    schema_id = man["schema_version"]
+    if schema_id not in SUPPORTED_DEV_SCHEMAS or man["schema_status"] != "development":
+        why = (" (superseded review candidate; its comparison rule set is no longer implemented)"
+               if schema_id in SUPERSEDED_M4C_SCHEMA_IDS else "")
+        raise DevStoreError(str(base), [f"schema {schema_id!r} ({man['schema_status']}) is not a development schema "
+                                        f"this code reads ({', '.join(SUPPORTED_DEV_SCHEMAS)}){why}"])
+    defn = sh.definition(schema_id)
     if man["schema_definition_sha256"] != defn.sha256:
         raise DevStoreError(str(base), ["snapshot was written under a different definition of the same development "
                                         "schema id (refused: one id, one definition)"])
     if man["snapshot_id"] != snapshot_id:
         problems.append(f"snapshot identifier mismatch: expected {snapshot_id}, manifest says {man['snapshot_id']}")
-    if snapshot_id_dev(DEV_SCHEMA_ID, man["table_hashes"], man["governance"]) != snapshot_id:
+    if snapshot_id_dev(schema_id, man["table_hashes"], man["governance"]) != snapshot_id:
         problems.append("snapshot id is not the hash of the table hashes and governance block")
     if set(man["table_hashes"]) != set(defn.tables) or set(man["row_counts"]) != set(defn.tables):
         problems.append("manifest tables differ from the development schema's table set")
@@ -254,10 +272,13 @@ def validate_snapshot(base: Path, snapshot_id: str, *, deep: bool = True,
             data[name] = rows
     if deep and not problems:
         problems += [f"constraint: {e}" for e in sh.validate_foreign_keys(defn, data)]
-        problems += _governance_consistency(man, data)
+        if all(n in defn.tables for n in M4C_TABLE_NAMES):
+            problems += _measurement_consistency(defn, data)
+        if not problems:
+            problems += _governance_consistency(man, data)
     if problems:
         raise DevStoreError(str(base), problems)
-    info = {"schema_version": DEV_SCHEMA_ID, "manifest": man, "tables": data if deep else None}
+    info = {"schema_version": schema_id, "manifest": man, "tables": data if deep else None}
     if governance_store is not None:
         info["governance_lag"] = _lag(man["governance"], governance_store)
         if info["governance_lag"]["relation"] in ("diverged", "governance_older_than_snapshot"):
@@ -318,11 +339,24 @@ def _governance_consistency(man: dict[str, Any], data: dict[str, list[dict[str, 
                          row["policy_text"], _policy(row["policy_text"]), reg)
     evidence = {n: data[n] for n in data if n not in GOVERNANCE_TABLE_NAMES}
     rebuilt, _ev = governance_tables(evidence, st)
-    defn = sh.definition(DEV_SCHEMA_ID)
+    defn = sh.definition(man["schema_version"])
     for name, rows in rebuilt.items():
         if sh.table_hash(defn, name, rows) != sh.table_hash(defn, name, data[name]):
             problems.append(f"{name}: stored rows are not what the stored governance lines and evidence produce")
     return problems
+
+
+def _measurement_consistency(defn: sh.SchemaDefinition, data: dict[str, list[dict[str, Any]]]) -> list[str]:
+    """The stored M4C tables are exactly what their recorded comparison method set produces from the snapshot's own
+    schema-3 tables (a method set unknown to this code is refused rather than trusted)."""
+    if sh.table_hash(defn, "comparison_methods", data["comparison_methods"]) != \
+            sh.table_hash(defn, "comparison_methods", m4c.method_rows()):
+        return ["comparison_methods: the snapshot was computed with a comparison method set this code does not "
+                f"implement (this code implements {m4c.METHOD_SET} {m4c.method_set_sha256()[:16]})"]
+    rebuilt = m4c.build({n: data[n] for n in _base_names()})
+    return [f"{name}: stored rows are not what {m4c.METHOD_SET} produces from the snapshot's evidence"
+            for name in M4C_TABLE_NAMES
+            if sh.table_hash(defn, name, rebuilt[name]) != sh.table_hash(defn, name, data[name])]
 
 
 def _policy(text: str) -> dict[str, Any]:
@@ -338,7 +372,12 @@ def snapshot_path(dev_dir: Path, sid: str) -> Path:
 
 
 def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: GovernanceState, run_id: str, *,
-            unpin: bool = False, production_output_dir: Path = DEFAULT_OUTPUT_DIR) -> DevPublishResult:
+            unpin: bool = False, production_output_dir: Path = DEFAULT_OUTPUT_DIR,
+            schema_id: str = DEV_SCHEMA_ID) -> DevPublishResult:
+    """Publish ``dataset`` (its 16 schema-3 tables; anything else in it is ignored) with governance state ``st``.
+    Under ``4.dev-m4c.2`` the M4C tables are computed here from those tables, never taken from the caller."""
+    if schema_id not in SUPPORTED_DEV_SCHEMAS:
+        raise DevStoreError(str(dev_dir), [f"unknown development schema {schema_id!r}"])
     dev_dir = _require_dev(dev_dir, production_output_dir)
     pointer = read_pointer(dev_dir)
     if pointer is not None:
@@ -346,8 +385,10 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
         if pointer["pinned"] and not unpin:
             raise DevStoreError(str(dev_dir), [f"CURRENT.json is pinned to {pointer['snapshot_id']} by a rollback "
                                                f"({pointer['rollback_reason']}); pass unpin=True to publish"])
-    defn = sh.definition(DEV_SCHEMA_ID)
-    base_tables = {n: [dict(r) for r in dataset.get(n, [])] for n in defn.tables if n not in GOVERNANCE_TABLE_NAMES}
+    defn = sh.definition(schema_id)
+    base_tables = {n: [dict(r) for r in dataset.get(n, [])] for n in _base_names()}
+    if all(n in defn.tables for n in M4C_TABLE_NAMES):
+        base_tables.update(m4c.build(base_tables))
     gov, _ev = governance_tables(base_tables, st)
     tables = {**base_tables, **gov}
     errors = [e for n, t in defn.tables.items() for e in sh.validate_rows(t, tables[n])]
@@ -356,7 +397,7 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
         raise DevStoreError(str(dev_dir), ["dataset validation failed; nothing published"] + errors[:20])
     hashes = {n: sh.table_hash(defn, n, tables[n]) for n in defn.tables}
     governance = st.manifest_block()
-    sid = snapshot_id_dev(DEV_SCHEMA_ID, hashes, governance)
+    sid = snapshot_id_dev(schema_id, hashes, governance)
     previous = pointer["snapshot_id"] if pointer else None
     if previous == sid and not (pointer and pointer["pinned"]):
         return DevPublishResult(sid, False, previous)
@@ -372,7 +413,7 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
             for n, t in defn.tables.items():
                 pq.write_table(sh.to_arrow(t, tables[n]), tmp / f"{n}.parquet", compression="zstd")
             (tmp / "manifest.json").write_text(json.dumps({
-                "snapshot_id": sid, "schema_version": DEV_SCHEMA_ID, "schema_status": "development",
+                "snapshot_id": sid, "schema_version": schema_id, "schema_status": "development",
                 "schema_definition_sha256": defn.sha256, "row_counts": {n: len(tables[n]) for n in defn.tables},
                 "table_hashes": hashes, "governance": governance}, indent=2), encoding="utf-8")
             validate_snapshot(tmp, sid)
@@ -381,7 +422,7 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
             shutil.rmtree(tmp, ignore_errors=True)
             raise
     _write_pointer(dev_dir, {"snapshot_id": sid, "previous_snapshot_id": previous, "published_by_run_id": run_id,
-                             "schema_version": DEV_SCHEMA_ID, "pinned": False, "rolled_back_from": None,
+                             "schema_version": schema_id, "pinned": False, "rolled_back_from": None,
                              "rollback_reason": None})
     return DevPublishResult(sid, True, previous)
 
@@ -410,9 +451,9 @@ def rollback(dev_dir: Path, snapshot_id: str, *, reason: str) -> dict[str, Any]:
     if not reason.strip():
         raise DevStoreError(str(dev_dir), ["a rollback needs a reason"])
     pointer = read_pointer(dev_dir)
-    validate_snapshot(snapshot_path(dev_dir, snapshot_id), snapshot_id, deep=True)
+    info = validate_snapshot(snapshot_path(dev_dir, snapshot_id), snapshot_id, deep=True)
     new = {"snapshot_id": snapshot_id, "previous_snapshot_id": pointer["snapshot_id"] if pointer else None,
-           "published_by_run_id": "rollback", "schema_version": DEV_SCHEMA_ID, "pinned": True,
+           "published_by_run_id": "rollback", "schema_version": info["schema_version"], "pinned": True,
            "rolled_back_from": pointer["snapshot_id"] if pointer else None, "rollback_reason": reason}
     _write_pointer(dev_dir, new)
     return new

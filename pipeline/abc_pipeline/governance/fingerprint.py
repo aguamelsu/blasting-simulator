@@ -16,6 +16,11 @@ never enters a selector; a new document that asserts the *same* relevant fields 
 
 ``FP1_DEFINITION`` is the data form of this version (columns, field sets, selectors); it is hashed into snapshots and
 copied into backup bundles. Changing any of it requires a new version (``fp2``); fp1 stays available forever.
+
+``fp2`` (M4C) is fp1 unchanged plus the measurement-comparison evidence: measurement characteristics (quantity, unit
+rule, printed precision, acquisition, resolution/uncertainty references), comparisons (values, differences, tolerance,
+outcome) and the comparison method definitions; it adds the target kind ``comparison`` for numerical validity. A
+decision is always re-evaluated with the version it names, so fp1 decisions are never affected by fp2.
 """
 
 from __future__ import annotations
@@ -126,6 +131,77 @@ FP1_DEFINITION: dict[str, Any] = {
 }
 
 
+# --------------------------------------------------------------------------- #
+# fp2 (M4C): fp1 unchanged + measurement characteristics, comparisons and comparison methods
+# --------------------------------------------------------------------------- #
+VERSIONS = ("fp1", "fp2")
+FP2_COLUMNS: dict[str, tuple[str, ...]] = {
+    # everything scientifically relevant; excluded: acquisition_basis (the pipeline's explanation text)
+    "measurement_characteristic": (
+        "item_kind", "measurement_key", "assertion_id", "derived_from_json", "event_id", "deployment_id",
+        "recording_ref", "source_id", "waveform_id", "evidence_role", "acquisition_key", "acquisition_status",
+        "quantity_id", "quantity_status", "quantity_family", "sensor_class", "channel_native",
+        "quantity_qualifier_text", "value_text", "printed_exponent", "precision_status", "value_original_f64",
+        "unit_original", "unit_status", "canonical_unit", "conversion_rule", "value_canonical_text", "value_canonical",
+        "printed_resolution_canonical_text", "instrument_resolution_value", "instrument_resolution_unit",
+        "instrument_resolution_basis_ref", "uncertainty_value", "uncertainty_unit", "uncertainty_kind",
+        "uncertainty_coverage_factor", "uncertainty_basis_ref", "method_set"),
+    # excluded: association_basis, tolerance_basis, difference_definition (explanations; their content is fixed by
+    # method, relationship, tolerance and the items)
+    "comparison": (
+        "event_id", "item_a_id", "item_b_id", "relationship", "association_status",
+        "association_depends_on_compared_values", "quantity_a", "quantity_b", "canonical_unit", "method_id",
+        "method_version", "value_a_text", "value_b_text", "value_a", "value_b", "signed_difference",
+        "absolute_difference", "relative_difference", "relative_difference_status", "tolerance_kind",
+        "tolerance_value", "outcome", "reason_codes_json", "automated_status", "rounding_check_json",
+        "numerical_coincidence_json", "uncertainty_comparison_status", "source_reconciliation_key",
+        "requires_review"),
+}
+SUPPORTED_FP2: dict[str, tuple[str, ...]] = {
+    **SUPPORTED, "measurement_validity_numerical": SUPPORTED["measurement_validity_numerical"] + ("comparison",)}
+SELECTORS_FP2_ADDED = {
+    "measurement_validity_numerical/measurement": "fp1 items + its measurement characteristic + every comparison "
+                                                  "containing it (directly or through a value derived from it) with "
+                                                  "both items' characteristics and the comparison method",
+    "measurement_validity_numerical/reconciliation": "fp1 items + the comparison adopting the row, its items' "
+                                                     "characteristics and the comparison method",
+    "measurement_validity_numerical/comparison": "comparison; comparison method; both items' characteristics; the "
+                                                 "measurement rows, printed assertions, sources and waveforms behind "
+                                                 "both items (and the components of a derived item)",
+    "measurement_validity_physical/measurement": "fp1 items + its measurement characteristic (resolution and "
+                                                 "uncertainty basis references)",
+    "unit_verification/measurement": "fp1 items + its measurement characteristic (unit status, documented rule)",
+    "unit_verification/assertion": "fp1 items + its measurement characteristic when it is a measurement item",
+}
+
+
+def supported_kinds(version: str | None, dimension: str) -> tuple[str, ...]:
+    """Target kinds a fingerprint version can select for a dimension (version None: any known version)."""
+    if version == "fp1":
+        return SUPPORTED.get(dimension, ())
+    if version == "fp2":
+        return SUPPORTED_FP2.get(dimension, ())
+    if version is None:
+        return tuple(dict.fromkeys(SUPPORTED.get(dimension, ()) + SUPPORTED_FP2.get(dimension, ())))
+    return ()
+
+
+def fp2_definition() -> dict[str, Any]:
+    """Static: the definition does not embed the comparison rule set. A rule change reaches every affected
+    fingerprint through the ``comparison_method`` items (definition sha256 + version) and the characteristics'
+    ``method_set`` column, so it makes decisions stale instead of silently redefining fp2."""
+    return {"version": "fp2", "extends": "fp1 (columns, selectors and method parameters unchanged)",
+            "fp1_definition_sha256": canonical.sha256_hex(canonical.dumps(FP1_DEFINITION)),
+            "comparison_rules": "evidence items: comparison_method [method_id, sha256(cj1({definition_sha256, "
+                                "method_version}))] for every comparison selected; characteristic column method_set",
+            "root": "fp2: + sha256(cj1({target: [dimension, target_kind, target_key], items: sorted [kind, "
+                    "stable_id, content_hash]}))",
+            "columns_added": {k: list(v) for k, v in FP2_COLUMNS.items()},
+            "supported": {k: list(v) for k, v in SUPPORTED_FP2.items()}, "selectors_added": SELECTORS_FP2_ADDED,
+            "derived_tables": "measurement_characteristics / comparisons / comparison_methods of the evidence dataset; "
+                              "computed with the comparison method set when the dataset does not carry them"}
+
+
 class UnsupportedTarget(ValueError):
     pass
 
@@ -182,6 +258,8 @@ class EvidenceContext:
     """Indexes over one schema-3 dataset ``{table: [rows]}`` (the evidence a decision can be checked against)."""
 
     def __init__(self, dataset: dict[str, list[dict[str, Any]]]):
+        self._dataset = dataset
+        self._m4c_index: dict[str, Any] | None = None
         g = lambda name: dataset.get(name, [])  # noqa: E731
         self.events = {r["event_id"]: r for r in g("events")}
         self.sources = {r["source_id"]: r for r in g("source_registry")}
@@ -243,12 +321,16 @@ class EvidenceContext:
             return self.waveforms.get(key)
         if kind == "assertion":
             return self.assertions.get(key)
+        if kind == "comparison":
+            return self._m4c()["comparisons"].get(key)
         return None
 
     def target_event(self, kind: str, key: str) -> str | None:
         row = self.target_row(kind, key)
         if row is None or kind == "source":
             return None
+        if kind == "comparison":
+            return row["event_id"]
         if kind in ("measurement", "reconciliation"):
             dep = self.deployments.get(row["deployment_id"])
             return dep["event_id"] if dep else None
@@ -407,15 +489,111 @@ class EvidenceContext:
             items += self._waveform(key) + self._source(row["source_id"])
         return items
 
-    def fingerprint(self, version: str, dimension: str, kind: str, key: str) -> Fingerprint | None:
-        """Current fingerprint of the evidence for (dimension, target); None when the target does not exist."""
-        if version != VERSION:
-            raise UnsupportedTarget(f"unknown fingerprint version {version!r}")
+    # ------------------------------------------------------------------ fp2 (M4C)
+    def _m4c(self) -> dict[str, Any]:
+        """M4C tables of this evidence: the dataset's own (development snapshot) or computed with the comparison
+        method set (a pure function of the schema-3 tables)."""
+        if self._m4c_index is None:
+            from ..measurement import compare
+            d = self._dataset
+            t = d if d.get("comparison_methods") else compare.build(d)
+            chars = {r["item_id"]: r for r in t.get("measurement_characteristics", [])}
+            comps = {r["comparison_id"]: r for r in t.get("comparisons", [])}
+            by_item: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for c in comps.values():
+                by_item[c["item_a_id"]].append(c)
+                by_item[c["item_b_id"]].append(c)
+            derived_of: dict[str, list[str]] = defaultdict(list)
+            for r in chars.values():
+                if r["derived_from_json"]:
+                    for comp in json.loads(r["derived_from_json"]):
+                        derived_of[comp].append(r["item_id"])
+            self._m4c_index = {
+                "chars": chars, "comparisons": comps, "by_item": by_item, "derived_of": derived_of,
+                "methods": {r["method_id"]: r for r in t.get("comparison_methods", [])},
+                "by_measurement": {r["measurement_key"]: r for r in chars.values() if r["item_kind"] == "measurement"},
+                "by_assertion": {r["assertion_id"]: r for r in chars.values() if r["item_kind"] == "assertion"},
+                "by_recon": {c["source_reconciliation_key"]: c for c in comps.values() if c["source_reconciliation_key"]}}
+        return self._m4c_index
+
+    def _char_item(self, row: dict[str, Any] | None) -> list[dict[str, str]]:
+        if row is None:
+            return []
+        return [{"kind": "measurement_characteristic", "stable_id": row["item_id"],
+                 "content_hash": content_hash({c: row.get(c) for c in FP2_COLUMNS["measurement_characteristic"]})}]
+
+    def _item_evidence(self, item_id: str, depth: int = 0) -> list[dict[str, str]]:
+        """The characteristic of an item plus the original evidence behind it."""
+        x = self._m4c()
+        row = x["chars"].get(item_id)
+        if row is None:
+            return []
+        items = self._char_item(row)
+        if row["item_kind"] == "measurement" and row["measurement_key"] in self.measurements:
+            items += self._measurement(self.measurements[row["measurement_key"]])
+        elif row["item_kind"] == "assertion" and row["assertion_id"] in self.assertions:
+            a = self.assertions[row["assertion_id"]]
+            items += self._assertions([a]) + self._source(a["source_id"])
+        elif row["item_kind"] == "derived" and depth == 0:
+            for comp in json.loads(row["derived_from_json"]):
+                items += self._item_evidence(comp, depth + 1)
+        return items
+
+    def _comparison_items(self, c: dict[str, Any], with_evidence: bool) -> list[dict[str, str]]:
+        x = self._m4c()
+        items = [{"kind": "comparison", "stable_id": c["comparison_id"],
+                  "content_hash": content_hash({k: c.get(k) for k in FP2_COLUMNS["comparison"]})}]
+        m = x["methods"].get(c["method_id"])
+        items.append({"kind": "comparison_method", "stable_id": c["method_id"],
+                      "content_hash": canonical.digest({"definition_sha256": m["definition_sha256"] if m else None,
+                                                        "method_version": c["method_version"]})})
+        for iid in (c["item_a_id"], c["item_b_id"]):
+            items += self._item_evidence(iid) if with_evidence else self._char_item(x["chars"].get(iid))
+        return items
+
+    def select_fp2(self, dimension: str, kind: str, key: str) -> list[dict[str, str]] | None:
+        if dimension not in SUPPORTED_FP2 or kind not in SUPPORTED_FP2[dimension]:
+            raise UnsupportedTarget(f"fp2 has no selector for dimension {dimension!r} on target kind {kind!r}")
+        x = self._m4c()
+        if kind == "comparison":
+            c = x["comparisons"].get(key)
+            return None if c is None else self._comparison_items(c, with_evidence=True)
         items = self.select(dimension, kind, key)
+        if items is None:
+            return None
+        sel = f"{dimension}/{kind}"
+        if sel == "measurement_validity_numerical/measurement":
+            ch = x["by_measurement"].get(key)
+            items += self._char_item(ch)
+            if ch is not None:
+                for iid in [ch["item_id"]] + x["derived_of"].get(ch["item_id"], []):
+                    items += self._char_item(x["chars"].get(iid))
+                    for c in x["by_item"].get(iid, []):
+                        items += self._comparison_items(c, with_evidence=False)
+        elif sel == "measurement_validity_numerical/reconciliation":
+            c = x["by_recon"].get(key)
+            if c is not None:
+                items += self._comparison_items(c, with_evidence=False)
+        elif sel in ("measurement_validity_physical/measurement", "unit_verification/measurement"):
+            items += self._char_item(x["by_measurement"].get(key))
+        elif sel == "unit_verification/assertion":
+            items += self._char_item(x["by_assertion"].get(key))
+        return items
+
+    def fingerprint(self, version: str, dimension: str, kind: str, key: str) -> Fingerprint | None:
+        """Current fingerprint of the evidence for (dimension, target); None when the target does not exist.
+        fp1 is evaluated exactly as released; fp2 adds the M4C evidence (``select_fp2``)."""
+        if version == "fp1":
+            items = self.select(dimension, kind, key)
+        elif version == "fp2":
+            items = self.select_fp2(dimension, kind, key)
+        else:
+            raise UnsupportedTarget(f"unknown fingerprint version {version!r}")
         if items is None:
             return None
         unique = {(i["kind"], i["stable_id"]): i for i in items}
         ordered = tuple(unique[k] for k in sorted(unique))
-        root = "fp1:" + canonical.digest({"target": [dimension, kind, key],
-                                         "items": [[i["kind"], i["stable_id"], i["content_hash"]] for i in ordered]})
-        return Fingerprint(VERSION, root, ordered)
+        root = f"{version}:" + canonical.digest({"target": [dimension, kind, key],
+                                                 "items": [[i["kind"], i["stable_id"], i["content_hash"]]
+                                                           for i in ordered]})
+        return Fingerprint(version, root, ordered)

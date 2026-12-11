@@ -1,0 +1,2977 @@
+{
+ "definition_format": 1,
+ "manifest_required_fields": [
+  "row_counts",
+  "schema_version",
+  "snapshot_id",
+  "table_hashes"
+ ],
+ "provenance": {
+  "known": [
+   "table set",
+   "columns",
+   "types",
+   "nullability",
+   "allowed values",
+   "patterns",
+   "ranges",
+   "primary keys",
+   "foreign keys"
+  ],
+  "method": "code",
+  "notes": "DEVELOPMENT schema of M4C (not a production release) = 4.dev-m4b.1 unchanged + measurement_characteristics, comparison_methods, comparisons (derived from the schema-3 tables by measurement.compare, method set cm1). Used only in isolated development databases (abc_pipeline.devstore). Snapshot id algorithm sid-dev1 covers the governance manifest.",
+  "source": "abc_pipeline/schemas.py (schema 3 tables, unchanged) + abc_pipeline/governance/tables.py (unchanged) + abc_pipeline/measurement/tables.py",
+  "unknown": []
+ },
+ "schema_id": "4.dev-m4c.1",
+ "snapshot_id_algorithm": "sid-dev1",
+ "status": "development",
+ "table_hash_algorithm": "th1",
+ "tables": {
+  "authority_events": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "entry_id",
+     "nullable": false
+    },
+    {
+     "dtype": "int64",
+     "min": 0,
+     "name": "seq",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "entry_type",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "recorded_at_utc",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "actor_person_id",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "subject_person_id",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "grant_id",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "body_json",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "valid",
+      "invalid"
+     ],
+     "dtype": "string",
+     "name": "validity",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "validity_reason",
+     "nullable": true
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "entry_id"
+   ],
+   "introduced_in": "4.dev-m4b.1",
+   "primary_key": [
+    "entry_id"
+   ]
+  },
+  "comparison_methods": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "method_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "method_version",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "method_set",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "method_set",
+      "comparison",
+      "diagnostic"
+     ],
+     "dtype": "string",
+     "name": "method_kind",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "definition_json",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "definition_sha256",
+     "nullable": false,
+     "pattern": "[0-9a-f]{64}"
+    },
+    {
+     "dtype": "string",
+     "name": "description",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "method_id"
+   ],
+   "introduced_in": "4.dev-m4c.1",
+   "primary_key": [
+    "method_id"
+   ]
+  },
+  "comparisons": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "comparison_id",
+     "nullable": false,
+     "pattern": "cmp1_[0-9a-f]{32}"
+    },
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "item_a_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "item_b_id",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "same_acquisition_derived",
+      "same_acquisition_repeated_report",
+      "transcription_of_report",
+      "repeated_transcription",
+      "unresolved"
+     ],
+     "dtype": "string",
+     "name": "relationship",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "established",
+      "unresolved"
+     ],
+     "dtype": "string",
+     "name": "association_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "association_basis",
+     "nullable": false
+    },
+    {
+     "dtype": "bool",
+     "name": "association_depends_on_compared_values",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "quantity_a",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "quantity_b",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "canonical_unit",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "method_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "method_version",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "value_a_text",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "value_b_text",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "value_a",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "value_b",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "difference_definition",
+     "nullable": false
+    },
+    {
+     "dtype": "float64",
+     "name": "signed_difference",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "absolute_difference",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "relative_difference",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "computed",
+      "no_reference_established",
+      "reference_indistinguishable_from_zero",
+      "not_applicable"
+     ],
+     "dtype": "string",
+     "name": "relative_difference_status",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "printed_precision_sum",
+      "m2_reconciliation"
+     ],
+     "dtype": "string",
+     "name": "tolerance_kind",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "tolerance_value",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "tolerance_basis",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "consistent",
+      "inconsistent",
+      "incompatible_quantities",
+      "quantity_definition_unresolved",
+      "incompatible_units",
+      "unit_unresolved",
+      "insufficient_association",
+      "missing_numerical_evidence",
+      "unresolved"
+     ],
+     "dtype": "string",
+     "name": "outcome",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "reason_codes_json",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "automated_consistent",
+      "automated_inconsistent",
+      "not_assessed"
+     ],
+     "dtype": "string",
+     "name": "automated_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "rounding_check_json",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "numerical_coincidence_json",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "not_performed_uncertainty_undocumented",
+      "not_performed_dependence_undocumented",
+      "performed"
+     ],
+     "dtype": "string",
+     "name": "uncertainty_comparison_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "source_reconciliation_key",
+     "nullable": true
+    },
+    {
+     "dtype": "bool",
+     "name": "requires_review",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "comparison_id"
+   ],
+   "introduced_in": "4.dev-m4c.1",
+   "primary_key": [
+    "comparison_id"
+   ]
+  },
+  "decision_dimension_states": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "target_kind",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "target_key",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "dimension",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "verified",
+      "rejected",
+      "not_applicable",
+      "value_selected",
+      "disputed",
+      "review_required",
+      "no_human_decision"
+     ],
+     "dtype": "string",
+     "name": "human_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "outcome_value",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "active_decision_ids_json",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "blocking_decision_ids_json",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "conflicting_decision_ids_json",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "lifecycle_version",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "target_kind",
+    "target_key",
+    "dimension"
+   ],
+   "introduced_in": "4.dev-m4b.1",
+   "primary_key": [
+    "target_kind",
+    "target_key",
+    "dimension"
+   ]
+  },
+  "decision_effects": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "entry_id",
+     "nullable": false
+    },
+    {
+     "dtype": "int64",
+     "min": 1,
+     "name": "seq",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "action",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "target_kind",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "target_key",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "dimension",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "valid",
+      "invalid_reference",
+      "unauthorized"
+     ],
+     "dtype": "string",
+     "name": "entry_status",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "active",
+      "superseded",
+      "withdrawn",
+      "authority_retracted",
+      "stale",
+      "conflicting",
+      "applied",
+      "noted",
+      "inert"
+     ],
+     "dtype": "string",
+     "name": "effective_status",
+     "nullable": false
+    },
+    {
+     "dtype": "bool",
+     "name": "is_blocker",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "covering_grants_json",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "reasons_json",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "current_fingerprint",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "stale_changes_json",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "superseded_by_json",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "withdrawn_by",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "lifecycle_version",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "entry_id"
+   ],
+   "introduced_in": "4.dev-m4b.1",
+   "primary_key": [
+    "entry_id"
+   ]
+  },
+  "decision_evidence": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "entry_id",
+     "nullable": false
+    },
+    {
+     "dtype": "int32",
+     "min": 0,
+     "name": "ordinal",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "evidence_type",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "source_id",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "locator",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "external_reference",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "description",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "entry_id",
+    "ordinal"
+   ],
+   "introduced_in": "4.dev-m4b.1",
+   "primary_key": [
+    "entry_id",
+    "ordinal"
+   ]
+  },
+  "deployment_measurements": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "deployment_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "recording_ref",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "instrument_reported",
+      "waveform_derived"
+     ],
+     "dtype": "string",
+     "name": "origin",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "channel_native",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "ppv",
+      "zero_crossing_frequency",
+      "time_of_peak",
+      "peak_acceleration",
+      "peak_displacement",
+      "vector_sum",
+      "peak_pressure",
+      "dominant_frequency",
+      "reported_frequency",
+      "peak_sound_level"
+     ],
+     "dtype": "string",
+     "name": "metric",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "source_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "waveform_id",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "value",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "unit",
+     "nullable": false
+    },
+    {
+     "dtype": "float64",
+     "name": "value_standardized",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "unit_standardized",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "conversion_note",
+     "nullable": true
+    },
+    {
+     "dtype": "int64",
+     "min": 0,
+     "name": "sample_index",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "locator",
+     "nullable": true
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "deployment_id"
+     ],
+     "ref_columns": [
+      "deployment_id"
+     ],
+     "ref_table": "deployments"
+    },
+    {
+     "columns": [
+      "source_id"
+     ],
+     "ref_columns": [
+      "source_id"
+     ],
+     "ref_table": "source_registry"
+    },
+    {
+     "columns": [
+      "waveform_id"
+     ],
+     "ref_columns": [
+      "waveform_id"
+     ],
+     "ref_table": "waveform_registry"
+    }
+   ],
+   "hash_sort_columns": [
+    "deployment_id",
+    "recording_ref",
+    "origin",
+    "channel_native",
+    "metric",
+    "source_id"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "deployment_id",
+    "recording_ref",
+    "origin",
+    "channel_native",
+    "metric",
+    "source_id"
+   ]
+  },
+  "deployments": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "deployment_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "instrument_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "component_scheme",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "max": 90,
+     "min": -90,
+     "name": "sensor_latitude_deg",
+     "nullable": true,
+     "unit": "deg"
+    },
+    {
+     "dtype": "float64",
+     "max": 180,
+     "min": -180,
+     "name": "sensor_longitude_deg",
+     "nullable": true,
+     "unit": "deg"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "distance_to_blast_m",
+     "nullable": true,
+     "unit": "m"
+    },
+    {
+     "allowed": [
+      "manual_report",
+      "computed_from_polygon",
+      "instrument_gps"
+     ],
+     "dtype": "string",
+     "name": "distance_basis",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "instrument_version_text",
+     "nullable": true
+    },
+    {
+     "dtype": "date",
+     "name": "calibration_date",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "sample_rate_hz",
+     "nullable": true,
+     "unit": "Hz"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "pretrigger_s",
+     "nullable": true,
+     "unit": "s"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "record_time_s",
+     "nullable": true,
+     "unit": "s"
+    },
+    {
+     "dtype": "string",
+     "name": "trigger_source",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "trigger_level_geo_in_s",
+     "nullable": true,
+     "unit": "in/s"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "trigger_level_mic_psi",
+     "nullable": true,
+     "unit": "psi"
+    },
+    {
+     "dtype": "int32",
+     "min": 0,
+     "name": "recording_count",
+     "nullable": false
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "max_component_ppv_reported_in_s",
+     "nullable": true,
+     "unit": "in/s"
+    },
+    {
+     "dtype": "string",
+     "name": "max_component_ppv_reported_channel",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "max_component_ppv_waveform_in_s",
+     "nullable": true,
+     "unit": "in/s"
+    },
+    {
+     "dtype": "string",
+     "name": "max_component_ppv_waveform_channel",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "ppv_difference_in_s",
+     "nullable": true,
+     "unit": "in/s"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "ppv_precision_in_s",
+     "nullable": true,
+     "unit": "in/s"
+    },
+    {
+     "allowed": [
+      "match_within_precision",
+      "mismatch",
+      "reported_only",
+      "waveform_only",
+      "not_available"
+     ],
+     "dtype": "string",
+     "name": "ppv_validation_status",
+     "nullable": true
+    },
+    {
+     "dtype": "bool",
+     "name": "has_waveform",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "event_id"
+     ],
+     "ref_columns": [
+      "event_id"
+     ],
+     "ref_table": "events"
+    },
+    {
+     "columns": [
+      "instrument_id"
+     ],
+     "ref_columns": [
+      "instrument_id"
+     ],
+     "ref_table": "instruments"
+    }
+   ],
+   "hash_sort_columns": [
+    "deployment_id"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "deployment_id"
+   ]
+  },
+  "engineering_asset_occurrences": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "occurrence_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "asset_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "source_id",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "xlsx_worksheet",
+      "docx_body",
+      "docx_header",
+      "docx_footer",
+      "source_file"
+     ],
+     "dtype": "string",
+     "name": "container_kind",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "container_name",
+     "nullable": true
+    },
+    {
+     "dtype": "int32",
+     "min": 1,
+     "name": "worksheet_index",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "package_part",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "anchor",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "object_name",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "alt_text",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "context_labels",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "engineering_template",
+      "geographic_documentation",
+      "photograph",
+      "instrument_screenshot",
+      "company_logo",
+      "other",
+      "unclassified"
+     ],
+     "dtype": "string",
+     "name": "classification",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "classification_basis",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "planned",
+      "as_performed"
+     ],
+     "dtype": "string",
+     "name": "documentation_stage",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "template_revision_label",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "first_run_id",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "asset_id"
+     ],
+     "ref_columns": [
+      "asset_id"
+     ],
+     "ref_table": "engineering_assets"
+    },
+    {
+     "columns": [
+      "event_id"
+     ],
+     "ref_columns": [
+      "event_id"
+     ],
+     "ref_table": "events"
+    },
+    {
+     "columns": [
+      "source_id"
+     ],
+     "ref_columns": [
+      "source_id"
+     ],
+     "ref_table": "source_registry"
+    }
+   ],
+   "hash_sort_columns": [
+    "occurrence_id"
+   ],
+   "introduced_in": "3",
+   "primary_key": [
+    "occurrence_id"
+   ]
+  },
+  "engineering_assets": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "asset_id",
+     "nullable": false,
+     "pattern": "[0-9a-f]{64}"
+    },
+    {
+     "allowed": [
+      "embedded_image",
+      "native_engineering_file"
+     ],
+     "dtype": "string",
+     "name": "asset_kind",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "media_type",
+     "nullable": false
+    },
+    {
+     "dtype": "int64",
+     "min": 1,
+     "name": "size_bytes",
+     "nullable": false,
+     "unit": "bytes"
+    },
+    {
+     "dtype": "int32",
+     "min": 1,
+     "name": "width_px",
+     "nullable": true
+    },
+    {
+     "dtype": "int32",
+     "min": 1,
+     "name": "height_px",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "storage_path",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "first_run_id",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "asset_id"
+   ],
+   "introduced_in": "3",
+   "primary_key": [
+    "asset_id"
+   ]
+  },
+  "event_geometry": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": false
+    },
+    {
+     "dtype": "int32",
+     "min": 1,
+     "name": "vertex_seq",
+     "nullable": false
+    },
+    {
+     "dtype": "float64",
+     "max": 90,
+     "min": -90,
+     "name": "latitude_deg",
+     "nullable": false,
+     "unit": "deg"
+    },
+    {
+     "dtype": "float64",
+     "max": 180,
+     "min": -180,
+     "name": "longitude_deg",
+     "nullable": false,
+     "unit": "deg"
+    },
+    {
+     "dtype": "string",
+     "name": "source_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "locator",
+     "nullable": true
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "event_id"
+     ],
+     "ref_columns": [
+      "event_id"
+     ],
+     "ref_table": "events"
+    },
+    {
+     "columns": [
+      "source_id"
+     ],
+     "ref_columns": [
+      "source_id"
+     ],
+     "ref_table": "source_registry"
+    }
+   ],
+   "hash_sort_columns": [
+    "event_id",
+    "vertex_seq"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "event_id",
+    "vertex_seq"
+   ]
+  },
+  "events": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "user_assigned_folder_name"
+     ],
+     "dtype": "string",
+     "name": "event_id_origin",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "present",
+      "missing"
+     ],
+     "dtype": "string",
+     "name": "raw_folder_status",
+     "nullable": false
+    },
+    {
+     "dtype": "bool",
+     "name": "ready_marker_present",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "unreviewed",
+      "in_review",
+      "reviewed"
+     ],
+     "dtype": "string",
+     "name": "review_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "first_run_id",
+     "nullable": false
+    },
+    {
+     "dtype": "date",
+     "name": "event_date",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "detonation_time_local",
+     "nullable": true,
+     "pattern": "\\d{2}:\\d{2}(:\\d{2})?"
+    },
+    {
+     "dtype": "string",
+     "name": "zone",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "bank",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "phase",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "blast_type",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "blast_purpose",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "supervisor",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "executor",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "material_type",
+     "nullable": true
+    },
+    {
+     "dtype": "int32",
+     "min": 0,
+     "name": "hole_count",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "hole_diameter_in",
+     "nullable": true,
+     "unit": "in"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "burden_m",
+     "nullable": true,
+     "unit": "m"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "spacing_m",
+     "nullable": true,
+     "unit": "m"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "avg_depth_m",
+     "nullable": true,
+     "unit": "m"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "stemming_m",
+     "nullable": true,
+     "unit": "m"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "rock_density_t_m3",
+     "nullable": true,
+     "unit": "t/m3"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "volume_m3",
+     "nullable": true,
+     "unit": "m3"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "reported_powder_factor",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "initiation_system",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "weather_temp_c",
+     "nullable": true,
+     "unit": "degC"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "weather_wind_speed_kmh",
+     "nullable": true,
+     "unit": "km/h"
+    },
+    {
+     "dtype": "string",
+     "name": "weather_wind_direction",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "max": 100,
+     "min": 0,
+     "name": "weather_humidity_pct",
+     "nullable": true,
+     "unit": "%"
+    },
+    {
+     "dtype": "float64",
+     "max": 100,
+     "min": 0,
+     "name": "weather_precipitation_pct",
+     "nullable": true,
+     "unit": "%"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "weather_pressure_hpa",
+     "nullable": true,
+     "unit": "hPa"
+    },
+    {
+     "dtype": "string",
+     "name": "weather_condition",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "event_date_basis",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "detonation_time_basis",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "corroborated_by_independent_instruments",
+      "provisional_disputed",
+      "provisional_uncorroborated"
+     ],
+     "dtype": "string",
+     "name": "detonation_time_status",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "event_time_zone",
+     "nullable": true
+    },
+    {
+     "dtype": "timestamp",
+     "name": "event_time_utc",
+     "nullable": true
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "event_id"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "event_id"
+   ]
+  },
+  "field_assertions": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "assertion_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "event",
+      "deployment",
+      "waveform",
+      "source"
+     ],
+     "dtype": "string",
+     "name": "entity_type",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "entity_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "field_name",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "value_original",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "value_normalized",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "unit_original",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "unit_standard",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "source_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "locator",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "parser_version",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "extracted_run_id",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "source_id"
+     ],
+     "ref_columns": [
+      "source_id"
+     ],
+     "ref_table": "source_registry"
+    },
+    {
+     "columns": [
+      "event_id"
+     ],
+     "ref_columns": [
+      "event_id"
+     ],
+     "ref_table": "events"
+    }
+   ],
+   "hash_sort_columns": [
+    "assertion_id"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "assertion_id"
+   ]
+  },
+  "governance_log_lines": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "allowed": [
+      "decisions",
+      "authorities"
+     ],
+     "dtype": "string",
+     "name": "log_kind",
+     "nullable": false
+    },
+    {
+     "dtype": "int64",
+     "min": 0,
+     "name": "seq",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "entry_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "record_type",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "record_hash",
+     "nullable": false,
+     "pattern": "[0-9a-f]{64}"
+    },
+    {
+     "dtype": "string",
+     "name": "line_text",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "log_kind",
+    "seq"
+   ],
+   "introduced_in": "4.dev-m4b.1",
+   "primary_key": [
+    "log_kind",
+    "seq"
+   ]
+  },
+  "governance_state": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "state_hash",
+     "nullable": false,
+     "pattern": "[0-9a-f]{64}"
+    },
+    {
+     "dtype": "int64",
+     "min": 0,
+     "name": "state_seq",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "head_text",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "policy_sha256",
+     "nullable": false,
+     "pattern": "[0-9a-f]{64}"
+    },
+    {
+     "dtype": "string",
+     "name": "policy_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "policy_text",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "definitions_json",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "disclosures_json",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "state_hash"
+   ],
+   "introduced_in": "4.dev-m4b.1",
+   "primary_key": [
+    "state_hash"
+   ]
+  },
+  "historical_measurements": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "source_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "sheet_name",
+     "nullable": false
+    },
+    {
+     "dtype": "int32",
+     "min": 1,
+     "name": "source_row",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "date_original",
+     "nullable": true
+    },
+    {
+     "dtype": "date",
+     "name": "measurement_date",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "detonation_time_original",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "bank_label",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "blast_type",
+     "nullable": true
+    },
+    {
+     "dtype": "int32",
+     "min": 0,
+     "name": "hole_count",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "burden_m",
+     "nullable": true,
+     "unit": "m"
+    },
+    {
+     "dtype": "float64",
+     "name": "spacing_m",
+     "nullable": true,
+     "unit": "m"
+    },
+    {
+     "dtype": "string",
+     "name": "displacement_direction",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "volume_m3",
+     "nullable": true,
+     "unit": "m3"
+    },
+    {
+     "dtype": "float64",
+     "name": "vibration_reported_value",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "vibration_unit_original",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "documented",
+      "unconfirmed"
+     ],
+     "dtype": "string",
+     "name": "vibration_unit_status",
+     "nullable": false
+    },
+    {
+     "dtype": "float64",
+     "name": "ppv_standardized_in_s",
+     "nullable": true,
+     "unit": "in/s"
+    },
+    {
+     "dtype": "float64",
+     "name": "frequency_hz",
+     "nullable": true,
+     "unit": "Hz"
+    },
+    {
+     "allowed": [
+      "=",
+      ">",
+      "<"
+     ],
+     "dtype": "string",
+     "name": "frequency_qualifier",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "axis_native",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "sound_level_db",
+     "nullable": true,
+     "unit": "dB"
+    },
+    {
+     "dtype": "float64",
+     "name": "reported_powder_factor",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "dyno_prediction_reported",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "source_sd_reported",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "weather_json",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "original_values_json",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "quality_flags",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "unverified",
+      "verified"
+     ],
+     "dtype": "string",
+     "name": "association_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "verified_event_id",
+     "nullable": true
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "source_id"
+     ],
+     "ref_columns": [
+      "source_id"
+     ],
+     "ref_table": "source_registry"
+    },
+    {
+     "columns": [
+      "verified_event_id"
+     ],
+     "ref_columns": [
+      "event_id"
+     ],
+     "ref_table": "events"
+    }
+   ],
+   "hash_sort_columns": [
+    "source_id",
+    "sheet_name",
+    "source_row"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "source_id",
+    "sheet_name",
+    "source_row"
+   ]
+  },
+  "ingestion_failures": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "relative_path",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "discovery",
+      "integrity",
+      "read",
+      "parse"
+     ],
+     "dtype": "string",
+     "name": "stage",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "code",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "detail",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "open",
+      "resolved"
+     ],
+     "dtype": "string",
+     "name": "status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "first_run_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "resolved_run_id",
+     "nullable": true
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "event_id"
+     ],
+     "ref_columns": [
+      "event_id"
+     ],
+     "ref_table": "events"
+    }
+   ],
+   "hash_sort_columns": [
+    "event_id",
+    "relative_path",
+    "stage"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "event_id",
+    "relative_path",
+    "stage"
+   ]
+  },
+  "instruments": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "instrument_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "vendor",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "model",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "serial_number",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "instrument_id"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "instrument_id"
+   ]
+  },
+  "measurement_characteristics": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "item_id",
+     "nullable": false,
+     "pattern": "mi1_[0-9a-f]{32}"
+    },
+    {
+     "allowed": [
+      "measurement",
+      "assertion",
+      "derived"
+     ],
+     "dtype": "string",
+     "name": "item_kind",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "measurement_key",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "assertion_id",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "derived_from_json",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "deployment_id",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "recording_ref",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "source_id",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "waveform_id",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "instrument_report",
+      "waveform_derivation",
+      "derived_from_instrument_report",
+      "engineering_transcription"
+     ],
+     "dtype": "string",
+     "name": "evidence_role",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "acquisition_key",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "identified",
+      "recording_unidentified",
+      "recording_unresolved",
+      "deployment_unresolved"
+     ],
+     "dtype": "string",
+     "name": "acquisition_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "acquisition_basis",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "quantity_id",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "defined_by_source_label",
+      "defined_by_method",
+      "derived_by_rule",
+      "undocumented"
+     ],
+     "dtype": "string",
+     "name": "quantity_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "quantity_family",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "geophone",
+      "microphone"
+     ],
+     "dtype": "string",
+     "name": "sensor_class",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "channel_native",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "quantity_qualifier_text",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "value_text",
+     "nullable": true
+    },
+    {
+     "dtype": "int32",
+     "name": "printed_exponent",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "printed_text",
+      "computed_from_samples",
+      "stored_number_display_format_unknown",
+      "not_numeric",
+      "printed_text_inconsistent",
+      "printed_text_unavailable"
+     ],
+     "dtype": "string",
+     "name": "precision_status",
+     "nullable": false
+    },
+    {
+     "dtype": "float64",
+     "name": "value_original_f64",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "unit_original",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "documented",
+      "absent",
+      "unrecognised",
+      "dimension_mismatch"
+     ],
+     "dtype": "string",
+     "name": "unit_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "canonical_unit",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "conversion_rule",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "value_canonical_text",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "value_canonical",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "printed_resolution_canonical_text",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "instrument_resolution_value",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "instrument_resolution_unit",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "instrument_resolution_basis_ref",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "uncertainty_value",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "uncertainty_unit",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "standard",
+      "expanded"
+     ],
+     "dtype": "string",
+     "name": "uncertainty_kind",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "uncertainty_coverage_factor",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "uncertainty_basis_ref",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "method_set",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "item_id"
+   ],
+   "introduced_in": "4.dev-m4c.1",
+   "primary_key": [
+    "item_id"
+   ]
+  },
+  "measurement_reconciliation": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "deployment_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "recording_ref",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "channel_native",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "metric",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "reported_source_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "waveform_id",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "reported_value",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "waveform_value",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "name": "difference",
+     "nullable": true
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "tolerance",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "tolerance_basis",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "unit",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "match_within_precision",
+      "mismatch",
+      "reported_only",
+      "waveform_only"
+     ],
+     "dtype": "string",
+     "name": "status",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "deployment_id"
+     ],
+     "ref_columns": [
+      "deployment_id"
+     ],
+     "ref_table": "deployments"
+    },
+    {
+     "columns": [
+      "reported_source_id"
+     ],
+     "ref_columns": [
+      "source_id"
+     ],
+     "ref_table": "source_registry"
+    },
+    {
+     "columns": [
+      "waveform_id"
+     ],
+     "ref_columns": [
+      "waveform_id"
+     ],
+     "ref_table": "waveform_registry"
+    }
+   ],
+   "hash_sort_columns": [
+    "deployment_id",
+    "recording_ref",
+    "channel_native",
+    "metric",
+    "reported_source_id"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "deployment_id",
+    "recording_ref",
+    "channel_native",
+    "metric",
+    "reported_source_id"
+   ]
+  },
+  "review_decisions": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "entry_id",
+     "nullable": false
+    },
+    {
+     "dtype": "int64",
+     "min": 1,
+     "name": "seq",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "recorded_at_utc",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "submission_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "action",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "target_kind",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "target_key",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "target_event_id",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "dimension",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "outcome_value",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "person_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "claimed_role",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "reasoning",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "supersedes_json",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "withdraws",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "reaffirms",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "fingerprint_version",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "evidence_fingerprint",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "evidence_items_json",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "decided_at",
+     "nullable": true
+    },
+    {
+     "dtype": "int64",
+     "min": 0,
+     "name": "registry_seq",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "registry_head_hash",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "policy_sha256",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "entry_id"
+   ],
+   "introduced_in": "4.dev-m4b.1",
+   "primary_key": [
+    "entry_id"
+   ]
+  },
+  "review_flags": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "flag_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "info",
+      "warning",
+      "error"
+     ],
+     "dtype": "string",
+     "name": "severity",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "code",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "subject",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "message",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "open",
+      "auto_cleared",
+      "resolved_manual"
+     ],
+     "dtype": "string",
+     "name": "status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "first_run_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "cleared_run_id",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "resolution_note",
+     "nullable": true
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "event_id"
+     ],
+     "ref_columns": [
+      "event_id"
+     ],
+     "ref_table": "events"
+    }
+   ],
+   "hash_sort_columns": [
+    "flag_id"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "flag_id"
+   ]
+  },
+  "source_event_associations": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "source_id",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "user_assigned_folder"
+     ],
+     "dtype": "string",
+     "name": "association_basis",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "not_assessed",
+      "corroborated",
+      "uncorroborated",
+      "conflicting"
+     ],
+     "dtype": "string",
+     "name": "corroboration_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "corroboration_evidence",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "first_run_id",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "event_id"
+     ],
+     "ref_columns": [
+      "event_id"
+     ],
+     "ref_table": "events"
+    },
+    {
+     "columns": [
+      "source_id"
+     ],
+     "ref_columns": [
+      "source_id"
+     ],
+     "ref_table": "source_registry"
+    }
+   ],
+   "hash_sort_columns": [
+    "event_id",
+    "source_id"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "event_id",
+    "source_id"
+   ]
+  },
+  "source_paths": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "relative_path",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "source_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "file_name",
+     "nullable": false
+    },
+    {
+     "allowed": [
+      "present",
+      "missing",
+      "superseded"
+     ],
+     "dtype": "string",
+     "name": "path_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "first_run_id",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "source_id"
+     ],
+     "ref_columns": [
+      "source_id"
+     ],
+     "ref_table": "source_registry"
+    },
+    {
+     "columns": [
+      "event_id"
+     ],
+     "ref_columns": [
+      "event_id"
+     ],
+     "ref_table": "events"
+    }
+   ],
+   "hash_sort_columns": [
+    "relative_path",
+    "source_id"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "relative_path",
+    "source_id"
+   ]
+  },
+  "source_registry": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "source_id",
+     "nullable": false,
+     "pattern": "[0-9a-f]{64}"
+    },
+    {
+     "dtype": "int64",
+     "min": 0,
+     "name": "size_bytes",
+     "nullable": false,
+     "unit": "bytes"
+    },
+    {
+     "dtype": "string",
+     "name": "file_extension",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "first_file_name",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "doc_type",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "registered",
+      "parsed",
+      "parse_failed",
+      "registered_only"
+     ],
+     "dtype": "string",
+     "name": "parse_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "parser_version",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "first_run_id",
+     "nullable": false
+    },
+    {
+     "dtype": "timestamp",
+     "name": "first_seen_utc",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [],
+   "hash_sort_columns": [
+    "source_id"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "source_id"
+   ]
+  },
+  "waveform_registry": {
+   "column_constraints_status": "known",
+   "columns": [
+    {
+     "dtype": "string",
+     "name": "waveform_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "event_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "deployment_id",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "documented_in_file",
+      "corroborated_by_report",
+      "unresolved"
+     ],
+     "dtype": "string",
+     "name": "deployment_link_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "deployment_link_evidence",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "source_id",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "duplicate_source_ids",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "instantel_full_header",
+      "instantel_stripped"
+     ],
+     "dtype": "string",
+     "name": "format_variant",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "recording_ref",
+     "nullable": true
+    },
+    {
+     "dtype": "int64",
+     "min": 0,
+     "name": "n_samples",
+     "nullable": false
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "sample_rate_hz",
+     "nullable": true,
+     "unit": "Hz"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "pretrigger_s",
+     "nullable": true,
+     "unit": "s"
+    },
+    {
+     "dtype": "float64",
+     "min": 0,
+     "name": "record_time_s",
+     "nullable": true,
+     "unit": "s"
+    },
+    {
+     "allowed": [
+      "pretrigger_plus_record_time"
+     ],
+     "dtype": "string",
+     "name": "sample_count_convention",
+     "nullable": true
+    },
+    {
+     "dtype": "int64",
+     "min": 0,
+     "name": "expected_n_samples",
+     "nullable": true
+    },
+    {
+     "dtype": "int64",
+     "min": 0,
+     "name": "trigger_sample_index",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "documented_convention",
+      "not_established"
+     ],
+     "dtype": "string",
+     "name": "time_reference_status",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "channel_names",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "channel_units",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "units_original",
+     "nullable": true
+    },
+    {
+     "allowed": [
+      "csv_header",
+      "instrument_report"
+     ],
+     "dtype": "string",
+     "name": "acquisition_metadata_source",
+     "nullable": true
+    },
+    {
+     "dtype": "string",
+     "name": "content_fingerprint",
+     "nullable": false
+    },
+    {
+     "dtype": "string",
+     "name": "waveform_path",
+     "nullable": false
+    }
+   ],
+   "foreign_keys": [
+    {
+     "columns": [
+      "deployment_id"
+     ],
+     "ref_columns": [
+      "deployment_id"
+     ],
+     "ref_table": "deployments"
+    },
+    {
+     "columns": [
+      "event_id"
+     ],
+     "ref_columns": [
+      "event_id"
+     ],
+     "ref_table": "events"
+    },
+    {
+     "columns": [
+      "source_id"
+     ],
+     "ref_columns": [
+      "source_id"
+     ],
+     "ref_table": "source_registry"
+    }
+   ],
+   "hash_sort_columns": [
+    "waveform_id"
+   ],
+   "introduced_in": "1",
+   "primary_key": [
+    "waveform_id"
+   ]
+  }
+ }
+}

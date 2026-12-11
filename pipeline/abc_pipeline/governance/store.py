@@ -468,7 +468,7 @@ class GovernanceStore:
         lock. With ``context`` (an EvidenceContext) the target must exist and the evidence fingerprint must equal the
         current one. A decision that would be inert (invalid reference / unauthorized) is refused unless
         ``allow_inert``."""
-        from .engine import preview_decision
+        from .engine import new_decision_guard, preview_decision
         with self.lock("append-decision"):
             st = self._read(strict_tails=True)
             full = dict(body)
@@ -479,6 +479,9 @@ class GovernanceStore:
                 check_body("decisions", "decision", full)
             except RecordError as exc:
                 raise GovernanceError("decision refused", [str(exc)]) from exc
+            guard = new_decision_guard(st.policy, full, context)      # not waivable by allow_inert
+            if guard:
+                raise GovernanceError("decision refused", guard)
             now = utc_text(self._now())
             problems = preview_decision(st, full, now, context)
             if problems and not allow_inert:

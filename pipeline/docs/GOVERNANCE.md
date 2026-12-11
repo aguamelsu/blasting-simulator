@@ -99,9 +99,22 @@ needs an external approval reference and is flagged. A decision is authorised ag
 Disclosures (single administrator, no independent review, synthetic identities, ...) are computed from the registry and
 embedded in every development snapshot.
 
-## Lifecycle (lc1) and fingerprints (fp1)
+## Lifecycle (lc1) and fingerprints (fp1, fp2)
 See Addendum A.2 and A.4. `abc_pipeline.governance.engine.evaluate(ledger, registry, evidence)` is pure and
 deterministic; it never modifies evidence and never creates a human decision.
+
+**fp2 (M4C).** A versioned successor of fp1: fp1's evidence selection unchanged, plus the M4C measurement
+characteristics and comparisons that involve the target, and the comparison-method hashes. It adds the target kind
+`comparison` (dimension `measurement_validity_numerical`). fp1 is frozen: a decision is always re-evaluated under the
+version it recorded (golden vectors in `tests/test_m4c_governance_devstore.py`). A policy selects fp2 with
+`fingerprint_version = "fp2"`. Administrative columns (file names, paths, run ids, parser versions, explanatory texts)
+are excluded. The fp2 definition is static (pinned hash); comparison-rule changes enter as evidence and make decisions
+stale. See `MEASUREMENT_COMPARISON.md`.
+
+**New-decision guard (M4C, `engine.new_decision_guard`, applied by `append_decision`, not waivable by
+`allow_inert`).** A new decision may not use a fingerprint version older than the adopted policy's; an outcome
+decision on a `comparison` requires the evidence and is refused when the comparison is `quantity_definition_unresolved`,
+`unit_unresolved` or `insufficient_association`. Recorded decisions are evaluated exactly as before.
 
 ## Lifecycle matrix (tested in `tests/test_governance_engine.py`)
 | Situation | Earlier decision | Dimension state | Cleared by |

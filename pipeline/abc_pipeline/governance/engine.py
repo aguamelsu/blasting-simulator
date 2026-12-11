@@ -35,7 +35,7 @@ from typing import Any
 
 from .authority import RegistryState, authorize, retracted_grants
 from .definitions import LC1, OUTCOME_ACTIONS
-from .fingerprint import SUPPORTED, EvidenceContext, UnsupportedTarget, diff
+from .fingerprint import VERSIONS as FP_VERSIONS, EvidenceContext, UnsupportedTarget, diff, supported_kinds
 from .records import entry_id as compute_entry_id, parse_utc
 
 LIFECYCLE_VERSION = LC1["version"]
@@ -118,7 +118,7 @@ def evaluate(decision_records: list[dict[str, Any]], authority_records: list[dic
                 if pol is None or pol[1] != b["policy_sha256"]:
                     problem = "names a policy that was not the adopted policy at its registry position"
         if problem is None and b["action"] != "withdraw":
-            kinds = SUPPORTED.get(b["dimension"], ())
+            kinds = supported_kinds(b.get("fingerprint_version"), b["dimension"])
             if b["target_kind"] not in kinds:
                 problem = (f"target kind {b['target_kind']!r} is not supported for {b['dimension']!r} by "
                            f"{b.get('fingerprint_version') or 'fp1'}")
@@ -275,6 +275,35 @@ def _reference_problem(r: dict[str, Any], by_id: dict[str, dict], effects: dict[
         if how == "reaffirms" and action not in OUTCOME_ACTIONS + ("reaffirm",):
             return f"reaffirms {ref}: only an outcome decision can be reaffirmed"
     return None
+
+
+COMPARISON_OUTCOMES_NOT_DECIDABLE = ("quantity_definition_unresolved", "unit_unresolved", "insufficient_association")
+
+
+def new_decision_guard(policy: dict[str, Any], body: dict[str, Any], context: EvidenceContext | None) -> list[str]:
+    """M4C checks applied when a NEW decision is appended (never to recorded decisions, whose evaluation is unchanged).
+
+    * A new decision may not use a fingerprint version older than the adopted policy's (no fp1 bypass of the M4C
+      evidence once a policy names fp2). Recorded fp1 decisions keep their fp1 interpretation.
+    * An outcome decision (or reaffirmation) on a ``comparison`` needs the evidence and is refused when the comparison
+      is blocked by an undocumented quantity definition, an unresolved unit or an unresolved association: a
+      numerical-validity decision does not establish those (they stay unresolved; review question Q1).
+    """
+    if body["action"] == "withdraw":
+        return []
+    problems: list[str] = []
+    fv, pv = body.get("fingerprint_version"), policy.get("fingerprint_version")
+    if fv in FP_VERSIONS and pv in FP_VERSIONS and FP_VERSIONS.index(fv) < FP_VERSIONS.index(pv):
+        problems.append(f"fingerprint version {fv} is older than {pv} named by the adopted policy: a new decision "
+                        f"must use {pv} (or later)")
+    if body["target_kind"] == "comparison" and body["action"] in OUTCOME_ACTIONS + ("reaffirm",):
+        row = context.target_row("comparison", body["target_key"]) if context is not None else None
+        if context is None:
+            problems.append("an outcome decision on a comparison requires the evidence to check the comparison")
+        elif row is not None and row["outcome"] in COMPARISON_OUTCOMES_NOT_DECIDABLE:
+            problems.append(f"comparison outcome {row['outcome']}: a {body['dimension']} decision cannot establish an "
+                            "undocumented quantity definition, unit or association (it stays unresolved)")
+    return problems
 
 
 def preview_decision(st: Any, body: dict[str, Any], now: str, context: EvidenceContext | None) -> list[str]:
