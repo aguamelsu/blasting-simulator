@@ -62,6 +62,8 @@ class Config:
     # Development databases and backup targets that witness committed governance states (restoration must contain
     # every head they reference; initialisation refuses when they show a previous state).
     governance_witness_dirs: tuple[Path, ...] = ()
+    # M5: isolated DEVELOPMENT database (devstore) that `ingest --dev-dir` publishes to. None = not configured.
+    dev_dir: Path | None = None
 
 
 def _expand(value: Any, base: Path | None = None) -> Path:
@@ -97,7 +99,7 @@ def _apply(cfg: Config, values: Mapping[str, Any], base: Path | None) -> Config:
     for key, value in values.items():
         if value is None:
             continue
-        if key in ("raw_dir", "output_dir", "decisions_dir", "governance_dir"):
+        if key in ("raw_dir", "output_dir", "decisions_dir", "governance_dir", "dev_dir"):
             updates[key] = _expand(value, base)
         elif key == "governance_witness_dirs":
             items = value.split(os.pathsep) if isinstance(value, str) else value
@@ -130,8 +132,8 @@ def governance_location_problems(cfg: Config, env: Mapping[str, str] | None = No
     problems = []
     for name in ("decisions_dir", "governance_dir"):
         path = getattr(cfg, name)
-        for other in ("output_dir", "raw_dir"):
-            if _nested(path, getattr(cfg, other)):
+        for other in ("output_dir", "raw_dir", "dev_dir"):
+            if getattr(cfg, other) is not None and _nested(path, getattr(cfg, other)):
                 problems.append(f"{name} ({path}) must not be the same as or nested with {other} "
                                 f"({getattr(cfg, other)}): rebuilding the database must never touch governance records")
         for var in SYNC_ROOT_ENV:
@@ -149,6 +151,10 @@ def _validate(cfg: Config) -> Config:
             "output_dir and raw_dir must not be the same or nested "
             f"(raw_dir={raw}, output_dir={out}); the raw directory is read-only."
         )
+    if cfg.dev_dir is not None and (_nested(cfg.dev_dir, raw) or _nested(cfg.dev_dir, out)):
+        raise ConfigError(f"dev_dir ({cfg.dev_dir}) must not be the same as or nested with raw_dir ({raw}) or "
+                          f"output_dir ({out}): the raw directory is read-only and a development database is "
+                          "separate from the production output directory")
     governance_problems = governance_location_problems(cfg)
     if governance_problems:
         raise ConfigError("; ".join(governance_problems))
@@ -186,7 +192,7 @@ def load_config(
         for name in (
             "raw_dir", "output_dir", "require_ready_marker",
             "ready_marker_name", "settle_seconds", "allow_empty_root", "log_level",
-            "decisions_dir", "governance_dir", "governance_witness_dirs",
+            "decisions_dir", "governance_dir", "governance_witness_dirs", "dev_dir",
         )
     }
     env_values["profile"] = env.get(ENV_PREFIX + "PROFILE")

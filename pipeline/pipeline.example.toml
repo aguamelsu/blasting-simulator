@@ -4,6 +4,7 @@
 
 # raw_dir = "C:/Users/<you>/OneDrive - Grupo ABC/Vibraciones/Eventos"
 # output_dir = "data"
+# dev_dir = "dev_data"            # isolated DEVELOPMENT database for incremental ingestion (M5); see docs/INGESTION.md
 # require_ready_marker = false
 # ready_marker_name = "READY.txt"
 # settle_seconds = 5

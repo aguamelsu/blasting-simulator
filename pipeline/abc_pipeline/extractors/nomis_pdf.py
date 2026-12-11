@@ -17,7 +17,10 @@ from typing import Any
 from ..errors import ExtractionError
 from .common import (Assertion, Extraction, Measurement, collapse, decimals, iso, parse_es_datetime, split_segments)
 
-VERSION = "nomis_pdf-1"
+VERSION = "nomis_pdf-2"          # nomis_pdf-1 assigned channels by position among the unit-bearing values (M5 fix)
+MIC_LABEL = ("Air", "Overpressure")
+MIC_UNITS = ("psi", "dB(L)")
+GEOPHONE_ONLY = {"peak_acceleration", "peak_displacement"}   # rows that legitimately have no microphone value
 
 HEADER_VOCAB = [
     (r"Event Date And Time\s*:?", "datetime"), (r"Model Number\s*:?", "model"),
@@ -141,14 +144,27 @@ def extract(path: Path, pages: list[str] | None = None) -> Extraction:
         return [(v, _unit(u), decimals(v) if v.upper() != "N/A" else 0) for v, u in TOKEN.findall(s)]
 
     ppv_tokens = tokens(rows["Peak Particle Velocity"])
-    n_geo = sum(1 for _v, u, _d in ppv_tokens if u == "in/s")
     names = (chan_line or "").split()
-    if len(names) < n_geo:
+    if not names:
         raise ExtractionError("PDF_NO_CHANNELS", "NOMIS channel header line not found")
-    geo = names[:n_geo]
-    mic = " ".join(names[n_geo:]) or None
-    ex.acquisition["component_scheme"] = "|".join(geo)
-    assertion("deployment", "channel_names", " ".join(names), "pdf:p1:channel header", "|".join(geo + ([mic] if mic else [])))
+    # The expected components are the geophone channels PRINTED in the channel header line. They never depend on how
+    # many values of a row happen to be numeric (nomis_pdf-1 counted the values that carried a unit, so one 'N/A'
+    # shifted every later label and shrank the component scheme).
+    has_mic_values = any(u in ("psi", "dB(L)") for _v, u, _d in ppv_tokens)
+    if len(names) >= 3 and tuple(names[-2:]) == MIC_LABEL:
+        geo, mic = names[:-2], " ".join(MIC_LABEL)
+    elif not has_mic_values:
+        geo, mic = names, None                      # the header documents geophone channels only
+    else:
+        geo = mic = None                            # header does not separate the microphone label: unresolved
+    assertion("deployment", "channel_names", " ".join(names), "pdf:p1:channel header",
+              "|".join(geo + ([mic] if mic else [])) if geo is not None else None)
+    if geo is None:
+        ex.warnings.append("channel header does not end with the printed microphone label 'Air Overpressure': the "
+                           "geophone components and the channel of each value are not established; nothing assigned")
+        assertion("deployment", "unassigned_row.ppv", rows["Peak Particle Velocity"], "pdf:p1:Peak Particle Velocity")
+    else:
+        ex.acquisition["component_scheme"] = "|".join(geo)      # expected: documented by the header, not by the values
 
     def add(channel: str, metric: str, value: str, unit: str | None, dec: int, label: str) -> None:
         if value.upper() == "N/A" or unit is None:
@@ -156,26 +172,55 @@ def extract(path: Path, pages: list[str] | None = None) -> Extraction:
         ex.measurements.append(Measurement(channel, metric, float(value), unit, f"pdf:p1:{label}",
                                            ex.recording_ref or "-", dec))
 
-    for label, metric in ROW_LABELS.items():
-        if label not in rows:
-            continue
-        toks = tokens(rows[label])
-        if metric == "ppv":
-            for ch, (v, u, d) in zip(geo, [t for t in toks if t[1] == "in/s"]):
-                add(ch, metric, v, u, d, label)
-            if mic:
-                for v, u, d in toks:
-                    if u == "psi":
-                        add(mic, "peak_pressure", v, u, d, label)
-                    elif u == "dB(L)":
-                        add(mic, "peak_sound_level", v, u, d, label)
-            continue
-        for ch, (v, u, d) in zip(geo + ([mic] if mic else []), toks):
-            add(ch, metric, v, u, d, label)
-        if metric == "peak_displacement":
-            for ch, (v, u, d) in zip(geo, toks):
-                if v.upper() == "N/A":
-                    assertion("deployment", f"not_available.{metric}.{ch}", "N/A", "pdf:p1:Peak Displacement", None)
+    def slot(channel: str, metric: str, tok: tuple[str, str | None, int], label: str, want_unit: str | None) -> bool:
+        """Record one positional slot. Explicit missing / unreadable values are kept as assertions (never invented)."""
+        v, u, d = tok
+        if v.upper() == "N/A":
+            assertion("deployment", f"not_available.{metric}.{channel}", "N/A", f"pdf:p1:{label}", None)
+            return False
+        if u is None or (want_unit is not None and u != want_unit):
+            assertion("deployment", f"unreadable.{metric}.{channel}", f"{v} {u or ''}".strip(), f"pdf:p1:{label}", None)
+            return False
+        add(channel, metric, v, u, d, label)
+        return True
+
+    observed: list[str] = []
+    if geo is not None:
+        n = len(geo)
+        for label, metric in ROW_LABELS.items():
+            if label not in rows:
+                continue
+            toks = tokens(rows[label])
+            if metric == "ppv":
+                # A value left out WITHOUT an explicit marker cannot be positioned: fewer values than geophone positions,
+                # or a microphone-unit value sitting in a geophone position.
+                if len(toks) < n or any(u in MIC_UNITS for _v, u, _d in toks[:n]):
+                    ex.warnings.append(f"{label}: the values do not fill the {n} geophone positions; positional "
+                                       "channel assignment not established, no geophone value assigned")
+                    assertion("deployment", "unassigned_row.ppv", rows[label], f"pdf:p1:{label}")
+                else:
+                    for ch, tok in zip(geo, toks[:n]):
+                        if slot(ch, metric, tok, label, "in/s"):
+                            observed.append(ch)
+                if mic:                              # microphone values are identified by their own units
+                    for v, u, d in toks:
+                        if u == "psi":
+                            add(mic, "peak_pressure", v, u, d, label)
+                        elif u == "dB(L)":
+                            add(mic, "peak_sound_level", v, u, d, label)
+                continue
+            slots = geo + ([mic] if mic else [])
+            if len(toks) != len(slots) and not (metric in GEOPHONE_ONLY and len(toks) == n):
+                ex.warnings.append(f"{label}: {len(toks)} values for {len(slots)} channel positions; positional "
+                                   "assignment not established, nothing assigned")
+                assertion("deployment", f"unassigned_row.{metric}", rows[label], f"pdf:p1:{label}")
+                continue
+            for ch, tok in zip(slots, toks):
+                slot(ch, metric, tok, label, None)
+        ex.acquisition["components_observed"] = "|".join(observed)       # observed, kept apart from the expected set
+        missing = [c for c in geo if c not in observed]
+        if missing:
+            ex.warnings.append("geophone components without a usable peak particle velocity: " + ", ".join(missing))
     if "Peak Vector Sum" in rows:
         for v, u, d in tokens(rows["Peak Vector Sum"])[:1]:
             add("Peak Vector Sum", "vector_sum", v, u, d, "Peak Vector Sum")
@@ -184,5 +229,6 @@ def extract(path: Path, pages: list[str] | None = None) -> Extraction:
         if m:
             assertion("source", "report_software_version", m.group(0), "pdf:p1:footer", m.group(1))
     if not ex.measurements:
-        raise ExtractionError("PDF_NO_PPV", "no NOMIS measurements could be read")
+        raise ExtractionError("PDF_NO_PPV", "no NOMIS measurements could be read"
+                              + (": " + "; ".join(ex.warnings) if ex.warnings else ""))
     return ex

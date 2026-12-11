@@ -46,16 +46,20 @@ def ppv_items(t, dep_prefix):
 
 
 # ------------------------------------------------------------------ NOMIS
-def test_reviewer_nomis_example_extractor_behaviour_is_as_reported(tmp_path):
+def test_reviewer_nomis_example_scheme_is_the_documented_header_not_the_available_values(tmp_path):
+    """M5 (nomis_pdf-2): the expected scheme is the printed header; the missing component is explicit, not dropped."""
     ex = nomis_pdf.extract(tmp_path / "x.pdf", pages=["\n".join(REVIEWER_TEXT)])
-    assert ex.acquisition["component_scheme"] == "Radial|Transverse"          # built from the available values (M3)
+    assert ex.acquisition["component_scheme"] == "Radial|Transverse|Vertical"       # expected (documented)
+    assert ex.acquisition["components_observed"] == "Radial|Transverse"             # observed, kept apart
     assert {(m.channel_native, m.value) for m in ex.measurements if m.metric == "ppv"} == {("Radial", 0.011),
                                                                                   ("Transverse", 0.022)}
+    assert [a.field_name for a in ex.assertions if a.field_name.startswith("not_available.ppv.")] == \
+        ["not_available.ppv.Vertical"]
 
 
 def test_reviewer_nomis_example_end_to_end_derives_no_maximum(cfg, raw):
     d = ingest(cfg, raw, {"nomis.pdf": make_pdf_bytes(pages=[REVIEWER_TEXT])})
-    assert d["deployments"][0]["component_scheme"] == "Radial|Transverse"     # the misleading deployment scheme
+    assert d["deployments"][0]["component_scheme"] == "Radial|Transverse|Vertical"     # documented, not value-derived
     t = compare.build(d)
     assert maxima(t) == []
     items = ppv_items(t, "EV1__nomis")
@@ -68,11 +72,11 @@ def test_reviewer_nomis_example_end_to_end_derives_no_maximum(cfg, raw):
                                                      if i["item_kind"] == "measurement"])
 
 
-def test_nomis_missing_middle_component_shifts_labels_and_no_conclusion_is_drawn(cfg, raw):
+def test_nomis_missing_middle_component_keeps_positions_and_no_conclusion_is_drawn(cfg, raw):
     d = ingest(cfg, raw, {"nomis.pdf": nomis("Radial Transverse Vertical Air Overpressure",
                                             "0.011 in/s N/A 0.033 in/s 101.1 dB(L) / 0.000555 psi")})
     labelled = {(m["channel_native"], m["value"]) for m in d["deployment_measurements"] if m["metric"] == "ppv"}
-    assert labelled == {("Radial", 0.011), ("Transverse", 0.033)}       # M3 positional shift (0.033 is Vertical)
+    assert labelled == {("Radial", 0.011), ("Vertical", 0.033)}          # M5: 0.033 is in the Vertical position
     t = compare.build(d)
     assert maxima(t) == []
     assert all(i["quantity_status"] == "undocumented" for i in t["measurement_characteristics"]
@@ -98,7 +102,8 @@ def test_documented_two_component_nomis_instrument(cfg, raw):
 # ------------------------------------------------------------------ Instantel
 def test_instantel_csv_with_expected_channel_but_absent_ppv_metadata(cfg, raw):
     d = ingest(cfg, raw, {"full.csv": Recording().csv_full(drop=("LongPPV",))})
-    assert d["deployments"][0]["component_scheme"] == "Tran|Vert"            # built from the present PPV keys (M2)
+    assert d["deployments"][0]["component_scheme"] == "Tran|Vert|Long"       # documented by header + columns (M5)
+    assert any(a["field_name"] == "not_reported.ppv.Long" for a in d["field_assertions"])
     t = compare.build(d)
     assert maxima(t) == []
     assert sorted(i["channel_native"] for i in ppv_items(t, "EV1__instantel")

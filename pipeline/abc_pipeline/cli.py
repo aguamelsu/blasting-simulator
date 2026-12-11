@@ -1,6 +1,8 @@
 ﻿"""Command line interface.
 
     python -m abc_pipeline ingest  [--raw-dir DIR] [--output-dir DIR] [options]
+    python -m abc_pipeline ingest  --dev-dir DIR [--dry-run] [--reprocess SELECTOR ...]   (M5 development ingestion)
+    python -m abc_pipeline status  --dev-dir DIR
     python -m abc_pipeline inspect [--table NAME] [--limit N]
     python -m abc_pipeline schema  [--markdown]
 """
@@ -13,8 +15,10 @@ from pathlib import Path
 from typing import Sequence
 
 from .config import ConfigError, load_config
+from .fsretry import PublicationError
 from .ingest import IngestError, run_ingest
 from .schemas import TABLES, schema_markdown
+from .syncplan import Selection, SelectionError
 
 
 def _add_common(p: argparse.ArgumentParser) -> None:
@@ -22,6 +26,7 @@ def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--raw-dir", help="Raw data directory (env ABC_PIPELINE_RAW_DIR)")
     p.add_argument("--output-dir", help="Output directory (env ABC_PIPELINE_OUTPUT_DIR)")
     p.add_argument("--log-level", help="DEBUG, INFO, WARNING or ERROR")
+    p.add_argument("--dev-dir", help="Isolated DEVELOPMENT database directory (env ABC_PIPELINE_DEV_DIR)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -40,6 +45,15 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Defer files modified more recently than this (default 5)")
     ing.add_argument("--allow-empty-root", action="store_true", default=None,
                      help="Do not abort when the raw directory is empty but data were processed before")
+    ing.add_argument("--dry-run", action="store_true",
+                     help="Preview what an ingestion would do (changes, extractions, reprocessing). Writes NOTHING")
+    ing.add_argument("--reprocess", action="append", metavar="SELECTOR", default=[],
+                     help="Controlled reprocessing of stored extractions (needs --dev-dir). SELECTOR: source:<sha256 "
+                          "prefix, >= 8 hex>, doc-type:<document type>, or all. Repeatable. Stale extractions "
+                          "(changed extractor, dependency or convention) are reprocessed automatically")
+
+    st = sub.add_parser("status", help="Ingestion state of a development database (read-only; no raw scan)")
+    _add_common(st)
 
     ins = sub.add_parser("inspect", help="Show published tables: dimensions, columns, sample rows")
     _add_common(ins)
@@ -64,13 +78,43 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _cfg(args: argparse.Namespace):
     keys = ("profile", "raw_dir", "output_dir", "require_ready_marker", "ready_marker_name",
-            "settle_seconds", "allow_empty_root", "log_level")
+            "settle_seconds", "allow_empty_root", "log_level", "dev_dir")
     cli = {k: getattr(args, k, None) for k in keys}
     return load_config(cli, config_file=args.config)
 
 
+def _selection(specs: list[str]) -> Selection:
+    sources, types, everything = [], [], False
+    for spec in specs:
+        kind, _, value = spec.partition(":")
+        if spec == "all":
+            everything = True
+        elif kind == "source" and value:
+            sources.append(value)
+        elif kind == "doc-type" and value:
+            types.append(value)
+        else:
+            raise SelectionError(f"--reprocess {spec!r}: use source:<sha256 prefix>, doc-type:<document type> or all")
+    return Selection(tuple(sources), tuple(types), everything)
+
+
 def _cmd_ingest(args: argparse.Namespace) -> int:
-    summary = run_ingest(_cfg(args))
+    from . import devingest
+
+    cfg = _cfg(args)
+    selection = _selection(args.reprocess)
+    if selection.active and cfg.dev_dir is None:
+        raise IngestError("--reprocess needs a development database: give --dev-dir (or set dev_dir / "
+                          "ABC_PIPELINE_DEV_DIR). Production reprocessing is not available in M5.")
+    if cfg.dev_dir is not None or args.dry_run:
+        if cfg.dev_dir is not None:
+            rep = devingest.run(cfg, dev_dir=cfg.dev_dir, dry_run=args.dry_run, selection=selection)
+        else:
+            rep = devingest.plan_preview(cfg, cfg.output_dir, selection)
+        for line in rep.lines():
+            print(line)
+        return 0
+    summary = run_ingest(cfg)
     s = summary.stats
     print(f"run_id            : {summary.run_id}")
     print(f"snapshot          : {summary.snapshot_id} ({'published' if summary.changed else 'unchanged - nothing published'})")
@@ -104,10 +148,33 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_status(args: argparse.Namespace) -> int:
+    from . import devingest
+
+    cfg = _cfg(args)
+    if cfg.dev_dir is None:
+        raise IngestError("status needs a development database: give --dev-dir (or set dev_dir / ABC_PIPELINE_DEV_DIR)")
+    for line in devingest.status(cfg.dev_dir):
+        print(line)
+    return 0
+
+
+def _cmd_verify_dev(args: argparse.Namespace, dev_dir: Path) -> int:
+    from . import devingest
+
+    ok, lines = devingest.verify(dev_dir, deep=not args.structure_only, all_snapshots=args.all_snapshots)
+    for line in lines:
+        print(line)
+    return 0 if ok else 3
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     from .store import SNAPSHOT_DIR, SnapshotIntegrityError, TMP_PREFIX, snapshot_path, validate_current, validate_snapshot
 
-    out = _cfg(args).output_dir
+    cfg = _cfg(args)
+    if cfg.dev_dir is not None:
+        return _cmd_verify_dev(args, cfg.dev_dir)
+    out = cfg.output_dir
     deep = not args.structure_only
     failed = False
     info = validate_current(out, deep=deep)  # raises (exit 3) when the current snapshot is damaged
@@ -168,13 +235,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_inspect(args)
         if args.command == "verify":
             return _cmd_verify(args)
+        if args.command == "status":
+            return _cmd_status(args)
         if args.command == "governance":
             return _cmd_governance(args)
         sys.stdout.write(schema_markdown())
         return 0
-    except ConfigError as exc:
+    except (ConfigError, SelectionError) as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
-    except (IngestError, RuntimeError, FileNotFoundError) as exc:
+    except (IngestError, RuntimeError, FileNotFoundError, PublicationError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 3

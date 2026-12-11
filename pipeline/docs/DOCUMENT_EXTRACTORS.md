@@ -2,7 +2,7 @@
 
 | doc_type | Extractor | Produces |
 |---|---|---|
-| `nomis_event_report_pdf` | `nomis_pdf-1` | Deployment `nomis:<serial>`, native channels (Radial/Transverse/Vertical/Air Overpressure), reported PPV, `reported_frequency`, peak time (ms kept, standardised to s), acceleration, displacement, vector sum, AOP as psi `peak_pressure` and dB(L) `peak_sound_level`; calibration date, sample rate, trigger levels, operator; placeholders for Location/GPS/Distance. **No waveform.** |
+| `nomis_event_report_pdf` | `nomis_pdf-2` | Deployment `nomis:<serial>`, native channels (Radial/Transverse/Vertical/Air Overpressure), reported PPV, `reported_frequency`, peak time (ms kept, standardised to s), acceleration, displacement, vector sum, AOP as psi `peak_pressure` and dB(L) `peak_sound_level`; calibration date, sample rate, trigger levels, operator; placeholders for Location/GPS/Distance. **No waveform.** |
 | `blast_report_pdf` | `blast_report_pdf-1` | Event-level and instrument-transcription assertions (executor, zone, phase, holes, as-performed time, weather, reading, frequency, distance, overpressure, calibration, location). Serial/model as an instrument *mention*. |
 | `spreadsheet_xlsx` | `xlsx_report-1` | Labelled cell values from **all** worksheets (bank, phase, supervisor, zone, drilling geometry, density, volume, F/C, initiation, planned vs performed time, seismograph reading/location, sound level), `office.*` metadata, every embedded image. Explosive-material table not extracted. |
 | `word_docx` | `docx_report-1` | Date, material, polygon vertices (-> `event_geometry` when a single source lists them), blank fields as placeholders, every embedded image (body/header/footer). |
@@ -33,6 +33,26 @@ Precedence for the displayed text of agreeing values: blast report > workbook > 
 | `GEOGRAPHIC_INFO_MISSING_OR_PLACEHOLDER` | Placeholder/missing location, GPS or distance fields in a document. |
 | `DOCUMENT_FIELD_BLANK` | Labelled non-geographic fields left blank. |
 | `EVENT_FIELD_CONFLICT`, `EVENT_DATE_CONFLICT`, `EVENT_TIME_UNRESOLVED`, `EVENT_GEOMETRY_AMBIGUOUS` | Source disagreement left unresolved. |
+
+## Component schemes and positional channel assignment (M5)
+
+*Expected* components come from the document's documented header or layout; *observed* components are the ones that carry a
+value. They are recorded separately (`acquisition.component_scheme` = expected, `acquisition.components_observed`).
+
+* **NOMIS (`nomis_pdf-2`)**: the geophone components expected are the channel names printed before `Air Overpressure`. Values
+  are assigned to channels by their position in the row, and a printed `N/A` (or an unreadable value) keeps its position -
+  a later value is never shifted onto an earlier channel. Missing and unreadable values are preserved as
+  `not_available.<metric>.<channel>` / `unreadable.<metric>.<channel>` assertions (original text kept, no value invented) with a
+  warning. A row with fewer values than positions and no marker is not assigned at all (`unassigned_row.<metric>`), because
+  it cannot be known which value is missing.
+* **Instantel full-header CSV (`instantel_csv_full_header-2`)**: the expected scheme is the header `Channel` entries (checked
+  against the sample columns; a disagreement leaves the scheme unestablished with a warning); a component whose `<c>PPV` key is
+  absent is recorded as `not_reported.ppv.<c>`, an unreadable value as `unreadable.ppv.<c>`.
+* **Instantel PDF (`instantel_pdf-2`)**: unchanged; the scheme was already the printed header, and a short row is not shifted.
+
+Comparison (cm3), identity (id2) and eligibility (er1) are unchanged and read the corrected evidence: an incomplete
+component set never yields a maximum and blocks the eligibility that needs a complete set. Reprocessing of earlier
+extractions is controlled by `docs/INGESTION.md`.
 
 ## Full-header Instantel CSV
 

@@ -20,6 +20,8 @@ import struct
 import uuid
 from pathlib import Path
 
+from . import fsretry
+
 ASSET_DIR = "assets"
 TMP_PREFIX = ".tmp-"
 
@@ -106,7 +108,13 @@ def store_asset(output_dir: Path, data: bytes, ext: str) -> tuple[str, str]:
         if hashlib.sha256(tmp.read_bytes()).hexdigest() != sha:
             raise OSError("asset changed while being written")
         final.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(tmp, final)
+        try:
+            fsretry.replace_with_retry(tmp, final, operation="asset publication",
+                                       diagnostics_dir=Path(output_dir) / "logs")
+        except fsretry.PublicationError:
+            if final.is_file() and verify_file(output_dir, rel, sha, len(data)) is None:
+                return sha, rel                      # identical content already published (verified)
+            raise
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
     return sha, rel

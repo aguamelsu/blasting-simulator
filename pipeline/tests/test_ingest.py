@@ -263,7 +263,8 @@ def test_failed_validation_publishes_nothing(cfg, raw, monkeypatch):
 def test_concurrent_run_is_refused(cfg, raw):
     populate(raw)
     cfg.output_dir.mkdir(parents=True)
-    (cfg.output_dir / ".ingest.lock").write_text("pid=1")
+    import os
+    (cfg.output_dir / ".ingest.lock").write_text(f"pid={os.getpid()}")      # a live holder (M5: dead holders are taken over)
     with pytest.raises(RuntimeError, match="active"):
         run_ingest(cfg)
 

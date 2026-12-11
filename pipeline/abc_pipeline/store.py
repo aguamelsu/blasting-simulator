@@ -33,6 +33,7 @@ from typing import Any
 import pyarrow.parquet as pq
 
 from . import SCHEMA_VERSION
+from . import fsretry
 from . import schema_history as sh
 from .schema_history.migrate import migrate
 from .schemas import TABLES, empty_dataset, to_arrow
@@ -323,7 +324,8 @@ def publish(output_dir: Path, tables: Dataset, run_id: str) -> PublishResult:
                 encoding="utf-8",
             )
             validate_snapshot(tmp, snapshot_id, deep=True)  # the new snapshot must pass the same checks as any reader
-            os.replace(tmp, final)  # atomic: the snapshot appears complete or not at all
+            # atomic: the snapshot appears complete or not at all (bounded retry of transient WinError 32/33, D08)
+            fsretry.replace_with_retry(tmp, final, operation="snapshot publication", diagnostics_dir=output_dir / "logs")
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
@@ -335,6 +337,11 @@ def publish(output_dir: Path, tables: Dataset, run_id: str) -> PublishResult:
                    "published_by_run_id": run_id, "schema_version": SCHEMA_VERSION}, handle, indent=2)
         handle.flush()
         os.fsync(handle.fileno())
-    os.replace(new_pointer, output_dir / CURRENT_FILE)
+    try:
+        fsretry.replace_with_retry(new_pointer, output_dir / CURRENT_FILE, operation="CURRENT.json pointer",
+                                   diagnostics_dir=output_dir / "logs")
+    except BaseException:
+        new_pointer.unlink(missing_ok=True)      # CURRENT.json is untouched: the previous snapshot stays current
+        raise
     log.info("Published snapshot %s (previous: %s)", snapshot_id, previous)
     return PublishResult(snapshot_id, True, previous)

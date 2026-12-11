@@ -30,7 +30,10 @@ schema `4.dev-m4d.2`, identity rule set `id2`, fingerprint `fp3`; recordings are
 Production unchanged. See `docs/M4D_STATUS.md`.
 **M4E (approved by the independent reviewer, Revision R2, development stage):** purpose-specific research eligibility (development schema
 `4.dev-m4e.1`, rule set `er1` - development-only, not final scientific approval, fingerprint `fp4`). There is no universal eligible flag; every
-result belongs to one purpose and grain. See `docs/ELIGIBILITY.md` and `docs/M4E_STATUS.md`. **Milestone 4 is complete**; M5 is not begun.
+result belongs to one purpose and grain. See `docs/ELIGIBILITY.md` and `docs/M4E_STATUS.md`. **Milestone 4 is complete.**
+**M5 (implemented, awaiting independent review):** incremental ingestion, controlled reprocessing, publication retry (D08) and
+synchronization reporting for an isolated development database, plus the NOMIS positional-assignment and component-scheme
+corrections. No schema change. See `docs/INGESTION.md` and `docs/M5_STATUS.md`.
 
 **Validation status of the Instantel full-header CSV extractor:** both CSV variants are supported, but the
 full-header variant has been validated on *synthetic* files only. It is not validated on real data until a
@@ -65,6 +68,8 @@ py -3.15 -m venv .venv
 cd pipeline
 python -m abc_pipeline ingest          # scan pipeline/raw_data and update pipeline/data
 python -m abc_pipeline verify --all-snapshots   # snapshot integrity (docs/SNAPSHOT_INTEGRITY.md)
+python -m abc_pipeline ingest --dev-dir dev_data --dry-run   # M5: incremental ingestion into a development database (docs/INGESTION.md)
+python -m abc_pipeline status --dev-dir dev_data
 python -m abc_pipeline inspect         # tables, dimensions, columns, sample rows
 python -m abc_pipeline schema          # schema reference (Markdown)
 python -m pytest                       # unit tests + real-data integration test (if raw_data present)

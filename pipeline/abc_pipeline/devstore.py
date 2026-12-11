@@ -36,12 +36,13 @@ import json
 import os
 import shutil
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pyarrow.parquet as pq
 
+from . import fsretry
 from . import schema_history as sh
 from .config import DEFAULT_OUTPUT_DIR
 from .governance import canonical
@@ -87,6 +88,8 @@ class DevPublishResult:
     snapshot_id: str
     changed: bool
     previous_snapshot_id: str | None
+    # The complete table set of the (new or unchanged) snapshot, for reporting (M5). Not part of the identity.
+    tables: dict[str, list[dict[str, Any]]] | None = field(default=None, repr=False, compare=False)
 
 
 # --------------------------------------------------------------------------- #
@@ -218,7 +221,12 @@ def _write_pointer(dev_dir: Path, pointer: dict[str, Any]) -> None:
         json.dump(pointer, fh, indent=2)
         fh.flush()
         os.fsync(fh.fileno())
-    os.replace(tmp, Path(dev_dir) / CURRENT_FILE)
+    try:
+        fsretry.replace_with_retry(tmp, Path(dev_dir) / CURRENT_FILE, operation="CURRENT.json pointer",
+                                   diagnostics_dir=Path(dev_dir) / "logs")
+    except BaseException:
+        tmp.unlink(missing_ok=True)              # CURRENT.json is untouched: the previous snapshot stays current
+        raise
 
 
 # --------------------------------------------------------------------------- #
@@ -438,7 +446,7 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
     sid = snapshot_id_dev(schema_id, hashes, governance)
     previous = pointer["snapshot_id"] if pointer else None
     if previous == sid and not (pointer and pointer["pinned"]):
-        return DevPublishResult(sid, False, previous)
+        return DevPublishResult(sid, False, previous, tables)
     root = dev_dir / SNAPSHOT_DIR
     root.mkdir(parents=True, exist_ok=True)
     final = root / sid
@@ -455,14 +463,15 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
                 "schema_definition_sha256": defn.sha256, "row_counts": {n: len(tables[n]) for n in defn.tables},
                 "table_hashes": hashes, "governance": governance}, indent=2), encoding="utf-8")
             validate_snapshot(tmp, sid)
-            os.replace(tmp, final)
+            fsretry.replace_with_retry(tmp, final, operation="snapshot publication",
+                                       diagnostics_dir=dev_dir / "logs")
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
     _write_pointer(dev_dir, {"snapshot_id": sid, "previous_snapshot_id": previous, "published_by_run_id": run_id,
                              "schema_version": schema_id, "pinned": False, "rolled_back_from": None,
                              "rollback_reason": None})
-    return DevPublishResult(sid, True, previous)
+    return DevPublishResult(sid, True, previous, tables)
 
 
 def rebuild(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], store: GovernanceStore, run_id: str, *,

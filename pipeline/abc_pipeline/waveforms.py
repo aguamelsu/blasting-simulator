@@ -30,8 +30,10 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from . import fsretry
 from .errors import ExtractionError
 
+COUNTERS = {"written": 0, "reused": 0}    # operational tallies of store_waveform (reported by ingestion runs)
 FINGERPRINT_VERSION = b"abc-waveform-fp-v1\n"
 WAVEFORM_DIR = "waveforms"
 TMP_PREFIX = ".tmp-"
@@ -162,6 +164,7 @@ def store_waveform(output_dir: Path, columns: list[str], samples: np.ndarray, fp
     rel = relative_path(fp)
     final = Path(output_dir) / rel
     if final.is_file() and verify_file(output_dir, rel, fp, samples.shape[0]) is None:
+        COUNTERS["reused"] += 1                 # identical content already stored and fully verified
         return rel
     final.parent.mkdir(parents=True, exist_ok=True)
     tmp_dir = Path(output_dir) / WAVEFORM_DIR / f"{TMP_PREFIX}{uuid.uuid4().hex[:8]}"
@@ -172,9 +175,20 @@ def store_waveform(output_dir: Path, columns: list[str], samples: np.ndarray, fp
         problem = verify_file(output_dir, os.path.relpath(tmp, output_dir), fp, samples.shape[0])
         if problem:
             raise RuntimeError(f"waveform verification failed before commit: {problem}")
-        os.replace(tmp, final)  # atomic: complete file or nothing
+        try:
+            # atomic: complete file or nothing. Transient WinError 32/33 are retried a bounded number of times (D08).
+            fsretry.replace_with_retry(tmp, final, operation="waveform publication",
+                                       diagnostics_dir=Path(output_dir) / "logs")
+        except fsretry.PublicationError:
+            # Retries exhausted. Another writer may have published identical content meanwhile: reuse it only after
+            # verifying it completely; otherwise report the persistent failure (nothing is advanced or half-written).
+            if final.is_file() and verify_file(output_dir, rel, fp, samples.shape[0]) is None:
+                COUNTERS["reused"] += 1
+                return rel
+            raise
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+    COUNTERS["written"] += 1
     return rel
 
 

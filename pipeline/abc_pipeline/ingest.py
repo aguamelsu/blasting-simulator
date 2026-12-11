@@ -1,18 +1,24 @@
-﻿"""Ingestion orchestration (Milestone 1: discovery, identity, checksums, source registry)."""
+﻿"""Ingestion orchestration (Milestone 1: discovery, identity, checksums, source registry; M5: shared build step).
+
+``build_dataset`` is the single place where a scan becomes a validated schema-3 dataset (registry merge, cached/
+incremental extraction, deterministic derivation, curation, flags, reference checks). The production path
+(:func:`run_ingest`, publishes a schema-3 snapshot) and the development path (``devingest``, publishes a development
+snapshot) both use it, so there is exactly one ingestion pipeline.
+"""
 
 from __future__ import annotations
 
 import datetime as dt
 import logging
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from pathlib import Path
 
 from . import __version__, assets as asset_store, curate, derive, extract, flags, registry, store, waveforms
 from .config import Config
-from .discovery import scan_raw_root
+from .discovery import ScanResult, scan_raw_root
 from .logging_setup import setup_logging
 from .runlog import RunLock, append_run, new_run_id
 from .schemas import validate_dataset
@@ -33,7 +39,90 @@ class RunSummary:
     row_counts: dict[str, int]
 
 
-def run_ingest(cfg: Config, now: dt.datetime | None = None) -> RunSummary:
+@dataclass
+class Built:
+    """A validated dataset ready to publish, with what produced it."""
+    tables: dict[str, list[dict[str, Any]]]
+    merge: registry.MergeStats
+    extraction: dict[str, Any]
+    failures: list[extract.Failure]
+    timings: dict[str, float] = field(default_factory=dict)
+
+
+def check_scan_is_plausible(cfg: Config, prior: dict[str, Any] | None, scan: ScanResult) -> None:
+    """Refuse to continue when the raw directory looks unsynchronised (nothing found, yet data were processed)."""
+    had_present = bool(prior) and any(p["path_status"] == "present" for p in prior["source_paths"])
+    if not scan.events and had_present and not cfg.allow_empty_root:
+        raise IngestError(
+            "The raw directory contains no event folders but processed records exist. "
+            "Refusing to continue (possible unsynchronised OneDrive folder). "
+            "Use --allow-empty-root to override."
+        )
+
+
+def require_raw_dir(cfg: Config) -> None:
+    if not cfg.raw_dir.is_dir():
+        raise IngestError(
+            f"Raw data directory is not available: {cfg.raw_dir}. Nothing was changed "
+            "(is the OneDrive folder synchronised / the drive connected?)."
+        )
+
+
+def build_dataset(cfg: Config, output_dir: Path, prior: dict[str, Any] | None, scan: ScanResult, run_id: str,
+                  now: dt.datetime, force: frozenset[str] | set[str] = frozenset()) -> Built:
+    """Scan -> registry merge -> extraction (cache-backed) -> derivation -> validation. Writes only content-addressed
+    waveform/asset files and extraction cache entries (all idempotent and written before any snapshot)."""
+    timings: dict[str, float] = {}
+    t = time.monotonic()
+    tables, stats = registry.apply_scan(prior, scan, run_id, now)
+    timings["registry_merge"] = time.monotonic() - t
+
+    # --- classify + extract (cache-backed), then derive the dependent tables ---
+    t = time.monotonic()
+    available = {f.sha256: Path(f.abs_path) for ev in scan.scanned() for f in ev.files if f.status == "ok"}
+    entries, failures, ex_stats = extract.run_extraction(
+        output_dir, [r["source_id"] for r in tables["source_registry"]], available, force)
+    timings["extraction"] = time.monotonic() - t
+    unrecoverable = [f for f in failures if f.code == "STORED_FILE_INVALID"]
+    if unrecoverable:
+        raise IngestError("Stored waveform/asset file(s) are missing or corrupt and their source files are unavailable; "
+                          "nothing was published. Restore the source or the waveform file: "
+                          + ", ".join(f.source_id[:12] for f in unrecoverable))
+    registry.apply_extraction(tables, scan, entries, failures, run_id)
+    t = time.monotonic()
+    derived = derive.build(tables, entries, output_dir, run_id)
+    tables.update({name: derived.tables[name] for name in derive.DERIVED_TABLES})
+    # curated event columns and association corroboration are recomputed from scratch each run
+    for row in tables["events"]:
+        for col in curate.CURATED_COLUMNS:
+            row[col] = None
+        row.update(derived.event_updates.get(row["event_id"], {}))
+    for row in tables["source_event_associations"]:
+        row["corroboration_status"], row["corroboration_evidence"] = "not_assessed", None
+        row.update(derived.assoc_updates.get((row["event_id"], row["source_id"]), {}))
+    tables["review_flags"] = flags.update_flags(
+        tables["review_flags"], flags.detect(tables, scan) + derived.detections, run_id)
+    timings["derivation"] = time.monotonic() - t
+
+    t = time.monotonic()
+    errors = validate_dataset(tables)
+    for w in tables["waveform_registry"]:  # the registry must never point at missing/invalid files
+        problem = waveforms.verify_file(output_dir, w["waveform_path"], w["content_fingerprint"],
+                                        w["n_samples"], deep=False)
+        if problem:
+            errors.append(f"waveform_registry {w['waveform_id']}: {problem}")
+    for a in tables["engineering_assets"]:  # the registry must never point at missing/invalid asset files
+        problem = asset_store.verify_file(output_dir, a["storage_path"], a["asset_id"], a["size_bytes"], deep=False)
+        if problem:
+            errors.append(f"engineering_assets {a['asset_id'][:12]}: {problem}")
+    timings["dataset_validation"] = time.monotonic() - t
+    if errors:
+        raise IngestError("Dataset validation failed; nothing was published:\n  " + "\n  ".join(errors[:20]))
+    return Built(tables, stats, ex_stats, failures, timings)
+
+
+def run_ingest(cfg: Config, now: dt.datetime | None = None, force: frozenset[str] | set[str] = frozenset()
+               ) -> RunSummary:
     now = now or dt.datetime.now(dt.timezone.utc)
     run_id = new_run_id(now)
     cfg.output_dir.mkdir(parents=True, exist_ok=True)
@@ -43,7 +132,7 @@ def run_ingest(cfg: Config, now: dt.datetime | None = None) -> RunSummary:
                               "raw_dir": str(cfg.raw_dir), "status": "failed"}
     try:
         with RunLock(cfg.output_dir):
-            summary = _run(cfg, now, run_id)
+            summary = _run(cfg, now, run_id, force)
         record.update(status="ok", snapshot_id=summary.snapshot_id, changed=summary.changed,
                       stats=summary.stats, row_counts=summary.row_counts)
         return summary
@@ -59,68 +148,20 @@ def run_ingest(cfg: Config, now: dt.datetime | None = None) -> RunSummary:
             log.exception("Could not write run log")
 
 
-def _run(cfg: Config, now: dt.datetime, run_id: str) -> RunSummary:
+def _run(cfg: Config, now: dt.datetime, run_id: str, force: frozenset[str] | set[str] = frozenset()) -> RunSummary:
     raw = cfg.raw_dir
-    if not raw.is_dir():
-        raise IngestError(
-            f"Raw data directory is not available: {raw}. Nothing was changed "
-            "(is the OneDrive folder synchronised / the drive connected?)."
-        )
+    require_raw_dir(cfg)
     log.info("Run %s: scanning %s", run_id, raw)
     prior = store.load_current(cfg.output_dir)
     scan = scan_raw_root(cfg, now.timestamp())
-
-    had_present = bool(prior) and any(p["path_status"] == "present" for p in prior["source_paths"])
-    if not scan.events and had_present and not cfg.allow_empty_root:
-        raise IngestError(
-            "The raw directory contains no event folders but processed records exist. "
-            "Refusing to continue (possible unsynchronised OneDrive folder). "
-            "Use --allow-empty-root to override."
-        )
-
-    tables, stats = registry.apply_scan(prior, scan, run_id, now)
-
-    # --- Milestone 2: classify + extract (cache-backed), then derive the dependent tables ---
-    available = {f.sha256: Path(f.abs_path) for ev in scan.scanned() for f in ev.files if f.status == "ok"}
-    entries, failures, ex_stats = extract.run_extraction(
-        cfg.output_dir, [r["source_id"] for r in tables["source_registry"]], available)
-    unrecoverable = [f for f in failures if f.code == "STORED_FILE_INVALID"]
-    if unrecoverable:
-        raise IngestError("Stored waveform/asset file(s) are missing or corrupt and their source files are unavailable; "
-                          "nothing was published. Restore the source or the waveform file: "
-                          + ", ".join(f.source_id[:12] for f in unrecoverable))
-    registry.apply_extraction(tables, scan, entries, failures, run_id)
-    derived = derive.build(tables, entries, cfg.output_dir, run_id)
-    tables.update({name: derived.tables[name] for name in derive.DERIVED_TABLES})
-    # curated event columns and association corroboration are recomputed from scratch each run
-    for row in tables["events"]:
-        for col in curate.CURATED_COLUMNS:
-            row[col] = None
-        row.update(derived.event_updates.get(row["event_id"], {}))
-    for row in tables["source_event_associations"]:
-        row["corroboration_status"], row["corroboration_evidence"] = "not_assessed", None
-        row.update(derived.assoc_updates.get((row["event_id"], row["source_id"]), {}))
-    tables["review_flags"] = flags.update_flags(
-        tables["review_flags"], flags.detect(tables, scan) + derived.detections, run_id)
-
-    errors = validate_dataset(tables)
-    for w in tables["waveform_registry"]:  # the registry must never point at missing/invalid files
-        problem = waveforms.verify_file(cfg.output_dir, w["waveform_path"], w["content_fingerprint"],
-                                        w["n_samples"], deep=False)
-        if problem:
-            errors.append(f"waveform_registry {w['waveform_id']}: {problem}")
-    for a in tables["engineering_assets"]:  # the registry must never point at missing/invalid asset files
-        problem = asset_store.verify_file(cfg.output_dir, a["storage_path"], a["asset_id"], a["size_bytes"], deep=False)
-        if problem:
-            errors.append(f"engineering_assets {a['asset_id'][:12]}: {problem}")
-    if errors:
-        raise IngestError("Dataset validation failed; nothing was published:\n  " + "\n  ".join(errors[:20]))
-
+    check_scan_is_plausible(cfg, prior, scan)
+    built = build_dataset(cfg, cfg.output_dir, prior, scan, run_id, now, force)
+    tables = built.tables
     result = store.publish(cfg.output_dir, tables, run_id)
     row_counts = {name: len(rows) for name, rows in tables.items()}
-    stats_dict = asdict(stats)
-    stats_dict.update(ex_stats)
-    stats_dict["parse_failures_this_run"] = len(failures)
+    stats_dict = asdict(built.merge)
+    stats_dict.update(built.extraction)
+    stats_dict["parse_failures_this_run"] = len(built.failures)
     stats_dict["flags_open"] = sum(1 for f in tables["review_flags"] if f["status"] == "open")
     log.info("Run %s done: %s", run_id, {k: v for k, v in stats_dict.items() if k != "deferred_detail"})
     return RunSummary(run_id, result.snapshot_id, result.changed, stats_dict, row_counts)

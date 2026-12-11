@@ -17,7 +17,7 @@ from ..waveforms import ParsedCsv, fingerprint, read_waveform_csv
 from .common import (Assertion, Extraction, ExtractionError, Measurement, iso, parse_english_datetime,
                      stem_timestamp, value_units)
 
-FULL_VERSION = "instantel_csv_full_header-1"
+FULL_VERSION = "instantel_csv_full_header-2"   # -1 derived component_scheme from the '<channel>PPV' keys present (M5 fix)
 STRIPPED_VERSION = "instantel_csv_stripped-1"
 CONVENTION_NOTE = "Instantel convention: n_samples = sample_rate * (pre-trigger + record time)"
 
@@ -98,10 +98,31 @@ def extract_full(path: Path) -> tuple[Extraction, ParsedCsv]:
     if cal:
         acq["calibration_date"] = cal.date().isoformat()
 
-    geophone = [c for c in parsed.columns if f"{c}PPV" in kv]
-    mic = [c for c in parsed.columns if c.lower().startswith("mic") and "MicPSPL" in kv]
-    if geophone:
-        acq["component_scheme"] = "|".join(geophone)
+    # Expected geophone components come from the file's own documentation of its channels - the header 'Channel'
+    # entries and the recorded sample columns - never from which '<channel>PPV' keys happen to be present (M5: the
+    # earlier extractor built the scheme from the PPV keys, so a missing key silently shrank the component set).
+    is_mic = lambda c: c.lower().startswith("mic")                       # noqa: E731  (the extractor's microphone rule)
+    column_geo = [c for c in parsed.columns if not is_mic(c)]
+    header_geo = [c for c in channels if not is_mic(c)]
+    expected: list[str] = []
+    if header_geo and column_geo and header_geo != column_geo:
+        ex.warnings.append(f"header channel entries ({'|'.join(header_geo)}) and sample columns ({'|'.join(column_geo)}) "
+                           "disagree: the expected component scheme is not established")
+    else:
+        expected = header_geo or column_geo
+    geophone = [c for c in column_geo if f"{c}PPV" in kv]                # observed: a PPV key is present
+    mic = [c for c in parsed.columns if is_mic(c) and "MicPSPL" in kv]
+    if expected:
+        acq["component_scheme"] = "|".join(expected)
+        acq["components_observed"] = "|".join(geophone)
+    for c in expected:                                                   # absent / unreadable are kept, never invented
+        if f"{c}PPV" not in kv:
+            ex.assertions.append(Assertion("deployment", f"not_reported.ppv.{c}", None, f"csv:header:{c}PPV", None))
+        elif _value_unit(kv[f"{c}PPV"]) is None:
+            ex.assertions.append(Assertion("deployment", f"unreadable.ppv.{c}", kv[f"{c}PPV"],
+                                           f"csv:header:{c}PPV", None))
+    if expected and any(c not in geophone for c in expected):
+        ex.warnings.append("geophone components without a PPV header key: " + ", ".join(c for c in expected if c not in geophone))
     ex.acquisition = acq
 
     # --- channel roles: only where a header key gives evidence --------------
