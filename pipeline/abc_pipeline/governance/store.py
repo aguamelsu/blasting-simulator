@@ -479,7 +479,7 @@ class GovernanceStore:
                 check_body("decisions", "decision", full)
             except RecordError as exc:
                 raise GovernanceError("decision refused", [str(exc)]) from exc
-            guard = new_decision_guard(st.policy, full, context)      # not waivable by allow_inert
+            guard = new_decision_guard(st.policy, full, context, st)  # not waivable by allow_inert
             if guard:
                 raise GovernanceError("decision refused", guard)
             now = utc_text(self._now())

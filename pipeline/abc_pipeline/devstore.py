@@ -1,10 +1,13 @@
-"""Isolated DEVELOPMENT databases for the M4 development schemas (M4B.4; M4C).
+"""Isolated DEVELOPMENT databases for the M4 development schemas (M4B.4; M4C; M4D).
 
-New snapshots are written with the current development schema ``4.dev-m4c.2`` (= ``4.dev-m4b.1`` + the three M4C
-measurement-comparison tables, computed from the snapshot's own schema-3 tables by ``measurement.compare``). Snapshots
-written under ``4.dev-m4b.1`` stay readable and verifiable under their own frozen definition. ``4.dev-m4c.1`` (the
-superseded first M4C review candidate, rule set cm1, never published to a persistent database) stays frozen in the
-schema history but is not read or written here: its rule set is no longer implemented.
+New snapshots are written with the current development schema ``4.dev-m4d.2`` (= ``4.dev-m4c.2`` + the six M4D
+identity tables; ``4.dev-m4d.1`` is a superseded review candidate and is refused). The M4C tables are computed from the snapshot's own schema-3 tables by ``measurement.compare``; the
+identity evidence (``recordings``, ``recording_evidence_links``) from those tables and the M4C items by
+``identity.recordings.evidence``; the decision-dependent identity tables from that evidence and the lifecycle
+evaluation of the snapshot's own governance lines by ``identity.recordings.apply`` (rule set id2). Snapshots written under
+``4.dev-m4b.1`` or ``4.dev-m4c.2`` stay readable and verifiable under their own frozen definition (and can still be
+written on request). ``4.dev-m4c.1`` (the superseded first M4C review candidate, rule set cm1, never published to a
+persistent database) stays frozen in the schema history but is not read or written here.
 
 Production stays at schema 3 (``store.py`` / ``pipeline/data``). A development database is a separate directory
 marked by ``DEVELOPMENT_DATABASE.json``; production code refuses such a directory and this module refuses the
@@ -51,12 +54,15 @@ from .governance.fingerprint import EvidenceContext
 from .governance.records import parse_utc
 from .governance.store import GovernanceError, GovernanceState, GovernanceStore, parse_head
 from .governance.tables import DEV_SCHEMA_ID as M4B_DEV_SCHEMA_ID, GOVERNANCE_TABLES
+from .identity import recordings as m4d
+from .identity.tables import (EVIDENCE_TABLE_NAMES as M4D_EVIDENCE_TABLES, M4D_DEV_SCHEMA_ID, M4D_TABLE_NAMES,
+                              SUPERSEDED_M4D_SCHEMA_IDS)
 from .measurement import compare as m4c
 from .measurement.tables import M4C_DEV_SCHEMA_ID, M4C_TABLE_NAMES, SUPERSEDED_M4C_SCHEMA_IDS
 from .store import CURRENT_FILE, DEV_MARKER, SNAPSHOT_DIR, TMP_PREFIX
 
-DEV_SCHEMA_ID = M4C_DEV_SCHEMA_ID                              # written by publish()
-SUPPORTED_DEV_SCHEMAS = (M4B_DEV_SCHEMA_ID, M4C_DEV_SCHEMA_ID)  # readable and verifiable
+DEV_SCHEMA_ID = M4D_DEV_SCHEMA_ID                              # written by publish()
+SUPPORTED_DEV_SCHEMAS = (M4B_DEV_SCHEMA_ID, M4C_DEV_SCHEMA_ID, M4D_DEV_SCHEMA_ID)  # readable and verifiable
 GOVERNANCE_TABLE_NAMES = tuple(t.name for t in GOVERNANCE_TABLES)
 
 
@@ -231,8 +237,8 @@ def validate_snapshot(base: Path, snapshot_id: str, *, deep: bool = True,
         raise DevStoreError(str(base), problems)
     schema_id = man["schema_version"]
     if schema_id not in SUPPORTED_DEV_SCHEMAS or man["schema_status"] != "development":
-        why = (" (superseded review candidate; its comparison rule set is no longer implemented)"
-               if schema_id in SUPERSEDED_M4C_SCHEMA_IDS else "")
+        why = (" (superseded review candidate; its rule set is no longer implemented)"
+               if schema_id in SUPERSEDED_M4C_SCHEMA_IDS + SUPERSEDED_M4D_SCHEMA_IDS else "")
         raise DevStoreError(str(base), [f"schema {schema_id!r} ({man['schema_status']}) is not a development schema "
                                         f"this code reads ({', '.join(SUPPORTED_DEV_SCHEMAS)}){why}"])
     defn = sh.definition(schema_id)
@@ -274,6 +280,8 @@ def validate_snapshot(base: Path, snapshot_id: str, *, deep: bool = True,
         problems += [f"constraint: {e}" for e in sh.validate_foreign_keys(defn, data)]
         if all(n in defn.tables for n in M4C_TABLE_NAMES):
             problems += _measurement_consistency(defn, data)
+        if not problems and all(n in defn.tables for n in M4D_TABLE_NAMES):
+            problems += _identity_evidence_consistency(defn, data)
         if not problems:
             problems += _governance_consistency(man, data)
     if problems:
@@ -338,12 +346,26 @@ def _governance_consistency(man: dict[str, Any], data: dict[str, list[dict[str, 
                              key=lambda x: x["seq"])], [], logs["authorities"][2]),
                          row["policy_text"], _policy(row["policy_text"]), reg)
     evidence = {n: data[n] for n in data if n not in GOVERNANCE_TABLE_NAMES}
-    rebuilt, _ev = governance_tables(evidence, st)
+    rebuilt, ev = governance_tables(evidence, st)
     defn = sh.definition(man["schema_version"])
+    if all(n in defn.tables for n in M4D_TABLE_NAMES):
+        rebuilt.update(m4d.apply({n: data[n] for n in M4D_EVIDENCE_TABLES}, evidence, ev, st.decisions.records))
     for name, rows in rebuilt.items():
         if sh.table_hash(defn, name, rows) != sh.table_hash(defn, name, data[name]):
             problems.append(f"{name}: stored rows are not what the stored governance lines and evidence produce")
     return problems
+
+
+def _identity_evidence_consistency(defn: sh.SchemaDefinition, data: dict[str, list[dict[str, Any]]]) -> list[str]:
+    """The stored identity evidence is exactly what rule set id2 produces from the snapshot's own schema-3 tables and
+    (already verified) M4C items; a different rule set is refused rather than trusted."""
+    rows = {n: data[n] for n in M4D_EVIDENCE_TABLES}
+    if any(r["rule_set"] != m4d.RULE_SET for n in M4D_TABLE_NAMES for r in data[n]):
+        return [f"identity tables were computed with a rule set this code does not implement ({m4d.RULE_SET})"]
+    rebuilt = m4d.evidence({n: data[n] for n in _base_names()}, data["measurement_characteristics"])
+    return [f"{name}: stored rows are not what identity rule set {m4d.RULE_SET} produces from the snapshot's evidence"
+            for name in M4D_EVIDENCE_TABLES
+            if sh.table_hash(defn, name, rebuilt[name]) != sh.table_hash(defn, name, rows[name])]
 
 
 def _measurement_consistency(defn: sh.SchemaDefinition, data: dict[str, list[dict[str, Any]]]) -> list[str]:
@@ -375,7 +397,8 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
             unpin: bool = False, production_output_dir: Path = DEFAULT_OUTPUT_DIR,
             schema_id: str = DEV_SCHEMA_ID) -> DevPublishResult:
     """Publish ``dataset`` (its 16 schema-3 tables; anything else in it is ignored) with governance state ``st``.
-    Under ``4.dev-m4c.2`` the M4C tables are computed here from those tables, never taken from the caller."""
+    The M4C and M4D tables are computed here from those tables (and the governance state), never taken from the
+    caller."""
     if schema_id not in SUPPORTED_DEV_SCHEMAS:
         raise DevStoreError(str(dev_dir), [f"unknown development schema {schema_id!r}"])
     dev_dir = _require_dev(dev_dir, production_output_dir)
@@ -389,8 +412,14 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
     base_tables = {n: [dict(r) for r in dataset.get(n, [])] for n in _base_names()}
     if all(n in defn.tables for n in M4C_TABLE_NAMES):
         base_tables.update(m4c.build(base_tables))
-    gov, _ev = governance_tables(base_tables, st)
+    identity = all(n in defn.tables for n in M4D_TABLE_NAMES)
+    if identity:
+        base_tables.update(m4d.evidence(base_tables, base_tables["measurement_characteristics"]))
+    gov, ev = governance_tables(base_tables, st)
     tables = {**base_tables, **gov}
+    if identity:
+        tables.update(m4d.apply({n: base_tables[n] for n in M4D_EVIDENCE_TABLES}, base_tables, ev,
+                                st.decisions.records))
     errors = [e for n, t in defn.tables.items() for e in sh.validate_rows(t, tables[n])]
     errors += sh.validate_foreign_keys(defn, tables)
     if errors:

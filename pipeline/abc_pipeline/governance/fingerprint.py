@@ -21,6 +21,11 @@ copied into backup bundles. Changing any of it requires a new version (``fp2``);
 rule, printed precision, acquisition, resolution/uncertainty references), comparisons (values, differences, tolerance,
 outcome) and the comparison method definitions; it adds the target kind ``comparison`` for numerical validity. A
 decision is always re-evaluated with the version it names, so fp1 decisions are never affected by fp2.
+
+``fp3`` (M4D) is fp2 unchanged plus the recording identity evidence (``identity.recordings``): recordings, their
+evidence links, the evidence-origin (legacy) association claims and the identity rule set; it adds the target kind
+``recording`` for deployment identity and event association. Decision-derived identity state (decision claims,
+effective associations, minted deployments) is never evidence. fp1 and fp2 decisions are never affected by fp3.
 """
 
 from __future__ import annotations
@@ -134,7 +139,6 @@ FP1_DEFINITION: dict[str, Any] = {
 # --------------------------------------------------------------------------- #
 # fp2 (M4C): fp1 unchanged + measurement characteristics, comparisons and comparison methods
 # --------------------------------------------------------------------------- #
-VERSIONS = ("fp1", "fp2")
 FP2_COLUMNS: dict[str, tuple[str, ...]] = {
     # everything scientifically relevant; excluded: acquisition_basis (the pipeline's explanation text)
     "measurement_characteristic": (
@@ -175,15 +179,78 @@ SELECTORS_FP2_ADDED = {
 }
 
 
+# --------------------------------------------------------------------------- #
+# fp3 (M4D): fp2 unchanged + recording identity and association evidence
+# --------------------------------------------------------------------------- #
+VERSIONS = ("fp1", "fp2", "fp3")
+FP3_COLUMNS: dict[str, tuple[str, ...]] = {
+    # excluded: measurement_count (more extracted values of the same recording do not change its identity) and the
+    # pipeline's explanation texts (event_association_basis, link_basis)
+    "recording": ("recording_id", "construction", "record_scope", "parent_recording_id", "event_id", "instrument_id",
+                  "recording_ref_canonical", "ref_kind", "legacy_deployment_id", "source_ids_json", "source_basis_json",
+                  "waveform_ids_json", "acquisition_times_json", "identity_status", "identity_conflicts_json",
+                  "event_association_status", "same_instrument_candidate_groups_in_event", "rule_set"),
+    "recording_link": ("evidence_kind", "evidence_key", "event_id", "recording_id", "source_id", "link_status",
+                       "link_depends_on_compared_values", "rule_set"),
+    # evidence-origin claims only: decision claims are governance state, never evidence (a decision would otherwise
+    # make itself stale)
+    "recording_claim": ("recording_id", "deployment_id", "origin", "claim"),
+}
+SUPPORTED_FP3: dict[str, tuple[str, ...]] = {
+    **SUPPORTED_FP2,
+    "deployment_identity": SUPPORTED_FP2["deployment_identity"] + ("recording", "recording_identity"),
+    "event_association": SUPPORTED_FP2["event_association"] + ("recording",),
+}
+SELECTORS_FP3_ADDED = {
+    "deployment_identity/recording_identity": "candidate group (documents with their basis, waveforms, times, "
+                                              "conflicts, status) and its per-document candidates; identity rule "
+                                              "set; its waveform links; the time assertions of its documents; its "
+                                              "waveforms; the other candidate groups of the instrument in the event",
+    "deployment_identity/recording": "recording (documents, waveforms, times, conflicts) and, for a per-document "
+                                     "candidate, its group; its legacy (evidence) "
+                                     "association claim; identity rule set; its waveform links (how each waveform was "
+                                     "attached); every other recording of the same instrument in the event; the "
+                                     "legacy deployment, instrument and every deployment assertion (setup, position, "
+                                     "time); its waveforms",
+    "event_association/recording": "recording; identity rule set; every event association of its documents; event time "
+                                   "fields and event-level time assertions; the time assertions of its documents",
+    "deployment_identity/deployment": "fp2 items + every recording whose evidence names the deployment and its claim",
+    "deployment_identity/waveform": "fp2 items + the waveform's link and its recording",
+    "measurement_validity_numerical/measurement": "fp2 items + the recording links (and recordings) of the measurement "
+                                                  "and of every item of the selected comparisons",
+    "measurement_validity_numerical/reconciliation": "fp2 items + the recording links of both measurements",
+    "measurement_validity_numerical/comparison": "fp2 items + the recording links (and recordings) of both items",
+}
+
+
 def supported_kinds(version: str | None, dimension: str) -> tuple[str, ...]:
     """Target kinds a fingerprint version can select for a dimension (version None: any known version)."""
     if version == "fp1":
         return SUPPORTED.get(dimension, ())
     if version == "fp2":
         return SUPPORTED_FP2.get(dimension, ())
+    if version == "fp3":
+        return SUPPORTED_FP3.get(dimension, ())
     if version is None:
-        return tuple(dict.fromkeys(SUPPORTED.get(dimension, ()) + SUPPORTED_FP2.get(dimension, ())))
+        return tuple(dict.fromkeys(SUPPORTED.get(dimension, ()) + SUPPORTED_FP2.get(dimension, ())
+                                   + SUPPORTED_FP3.get(dimension, ())))
     return ()
+
+
+def fp3_definition() -> dict[str, Any]:
+    """Static, like fp2: the identity rule set reaches fingerprints through the ``identity_rules`` item (sha256 of its
+    definition) and the ``rule_set`` columns, so a rule change makes decisions stale instead of redefining fp3."""
+    return {"version": "fp3", "extends": "fp2 (columns, selectors and comparison evidence unchanged)",
+            "fp2_definition_sha256": canonical.sha256_hex(canonical.dumps(fp2_definition())),
+            "identity_rules": "evidence item identity_rules [rule set id, sha256 of its canonical definition] in every "
+                              "selector that uses identity evidence",
+            "root": "fp3: + sha256(cj1({target: [dimension, target_kind, target_key], items: sorted [kind, stable_id, "
+                    "content_hash]}))",
+            "columns_added": {k: list(v) for k, v in FP3_COLUMNS.items()},
+            "supported": {k: list(v) for k, v in SUPPORTED_FP3.items()}, "selectors_added": SELECTORS_FP3_ADDED,
+            "derived_tables": "recordings / recording_evidence_links of the evidence dataset (computed with the identity "
+                              "rule set when the dataset does not carry them); association claims of origin "
+                              "legacy_schema3 only; nothing derived from decisions"}
 
 
 def fp2_definition() -> dict[str, Any]:
@@ -260,6 +327,7 @@ class EvidenceContext:
     def __init__(self, dataset: dict[str, list[dict[str, Any]]]):
         self._dataset = dataset
         self._m4c_index: dict[str, Any] | None = None
+        self._m4d_index: dict[str, Any] | None = None
         g = lambda name: dataset.get(name, [])  # noqa: E731
         self.events = {r["event_id"]: r for r in g("events")}
         self.sources = {r["source_id"]: r for r in g("source_registry")}
@@ -323,6 +391,8 @@ class EvidenceContext:
             return self.assertions.get(key)
         if kind == "comparison":
             return self._m4c()["comparisons"].get(key)
+        if kind in ("recording", "recording_identity"):
+            return self._m4d()["recordings"].get(key)
         return None
 
     def target_event(self, kind: str, key: str) -> str | None:
@@ -580,13 +650,153 @@ class EvidenceContext:
             items += self._char_item(x["by_assertion"].get(key))
         return items
 
+    # ------------------------------------------------------------------ fp3 (M4D)
+    def _m4d(self) -> dict[str, Any]:
+        """Identity EVIDENCE of this dataset: its own ``recordings`` / ``recording_evidence_links`` (development
+        snapshot) or computed with the identity rule set. Never anything derived from decisions."""
+        if self._m4d_index is None:
+            from ..identity import recordings as idr
+            d = self._dataset
+            if "recordings" in d and "recording_evidence_links" in d:
+                t = {"recordings": d["recordings"], "recording_evidence_links": d["recording_evidence_links"]}
+            else:
+                t = idr.evidence(d, list(self._m4c()["chars"].values()))
+            recs = {r["recording_id"]: r for r in t["recordings"]}
+            links = {(r["evidence_kind"], r["evidence_key"]): r for r in t["recording_evidence_links"]}
+            by_rec: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            for r in links.values():
+                if r["recording_id"]:
+                    by_rec[r["recording_id"]].append(r)
+            by_dep: dict[str, list[str]] = defaultdict(list)
+            by_instr: dict[tuple[str, str], list[str]] = defaultdict(list)       # candidate groups only
+            children: dict[str, list[str]] = defaultdict(list)
+            for r in recs.values():
+                if r["parent_recording_id"]:
+                    children[r["parent_recording_id"]].append(r["recording_id"])
+                    continue
+                by_dep[r["legacy_deployment_id"]].append(r["recording_id"])
+                by_instr[(r["event_id"], r["instrument_id"])].append(r["recording_id"])
+            self._m4d_index = {"recordings": recs, "links": links, "by_rec": by_rec, "by_dep": by_dep,
+                               "by_instr": by_instr, "children": children,
+                               "rules": {"kind": "identity_rules", "stable_id": idr.RULE_SET,
+                                         "content_hash": canonical.digest({"definition_sha256": idr.rules_sha256()})}}
+        return self._m4d_index
+
+    def _recording_items(self, rid: str | None, claim: bool = True) -> list[dict[str, str]]:
+        r = self._m4d()["recordings"].get(rid) if rid else None
+        if r is None:
+            return []
+        items = [{"kind": "recording", "stable_id": rid,
+                  "content_hash": content_hash({c: r.get(c) for c in FP3_COLUMNS["recording"]})}]
+        if claim:
+            c = {"recording_id": rid, "deployment_id": r["legacy_deployment_id"], "origin": "legacy_schema3",
+                 "claim": "associates"}
+            items.append({"kind": "recording_claim", "stable_id": key_of([rid, r["legacy_deployment_id"],
+                                                                          "legacy_schema3"]),
+                          "content_hash": content_hash(c)})
+        return items
+
+    def _link_items(self, kind: str, key: str) -> list[dict[str, str]]:
+        lk = self._m4d()["links"].get((kind, key))
+        if lk is None:
+            return []
+        return [{"kind": "recording_link", "stable_id": lk["link_id"],
+                 "content_hash": content_hash({c: lk.get(c) for c in FP3_COLUMNS["recording_link"]})}
+                ] + self._recording_items(lk["recording_id"])
+
+    def _item_identity(self, item_id: str) -> list[dict[str, str]]:
+        from ..identity.recordings import item_link_key
+        row = self._m4c()["chars"].get(item_id)
+        return self._link_items(*item_link_key(row)) if row else []
+
+    def select_fp3(self, dimension: str, kind: str, key: str) -> list[dict[str, str]] | None:
+        if dimension not in SUPPORTED_FP3 or kind not in SUPPORTED_FP3[dimension]:
+            raise UnsupportedTarget(f"fp3 has no selector for dimension {dimension!r} on target kind {kind!r}")
+        x = self._m4d()
+        if kind == "recording_identity":
+            r = x["recordings"].get(key)
+            if r is None or r["parent_recording_id"]:
+                return None
+            dep, srcs = r["legacy_deployment_id"], json.loads(r["source_ids_json"])
+            items = self._recording_items(key) + [x["rules"]]
+            items += [i for c in x["children"].get(key, []) for i in self._recording_items(c, claim=False)]
+            items += [i for lk in x["by_rec"].get(key, []) if lk["evidence_kind"] == "waveform"
+                      for i in self._link_items("waveform", lk["evidence_key"])]
+            items += [i for o in x["by_instr"].get((r["event_id"], r["instrument_id"]), []) if o != key
+                      for i in self._recording_items(o)]
+            items += self._time_assertions(a for a in self.as_by_entity.get(("deployment", dep), [])
+                                           if a["source_id"] in srcs)
+            items += [i for w in json.loads(r["waveform_ids_json"]) for i in self._waveform(w)]
+            return items
+        if kind == "recording":
+            r = x["recordings"].get(key)
+            if r is None:
+                return None
+            items = self._recording_items(key) + [x["rules"]]
+            if r["parent_recording_id"]:
+                items += self._recording_items(r["parent_recording_id"])
+            srcs = json.loads(r["source_ids_json"])
+            dep = r["legacy_deployment_id"]
+            if dimension == "deployment_identity":
+                items += [i for lk in x["by_rec"].get(key, []) if lk["evidence_kind"] == "waveform"
+                          for i in self._link_items("waveform", lk["evidence_key"])]
+                items += [i for o in x["by_instr"].get((r["event_id"], r["instrument_id"]), []) if o != key
+                          for i in self._recording_items(o)]
+                items += self._deployment(dep) + self._assertions(self.as_by_entity.get(("deployment", dep), []))
+                items += [i for w in json.loads(r["waveform_ids_json"]) for i in self._waveform(w)]
+            else:                                                                  # event_association
+                items += [self._item("association", key_of([a["event_id"], s]), a)
+                          for s in srcs for a in self.assoc_by_source.get(s, [])]
+                items += self._event_time(r["event_id"])
+                items += self._time_assertions(a for a in self.as_by_event.get(r["event_id"], [])
+                                               if a["entity_type"] == "event")
+                items += self._time_assertions(a for a in self.as_by_entity.get(("deployment", dep), [])
+                                               if a["source_id"] in srcs)
+            return items
+        items = self.select_fp2(dimension, kind, key)
+        if items is None:
+            return None
+        sel = f"{dimension}/{kind}"
+        m4c = self._m4c()
+        if sel == "deployment_identity/deployment":
+            items += [x["rules"]] + [i for rid in x["by_dep"].get(key, []) for i in self._recording_items(rid)]
+        elif sel == "deployment_identity/waveform":
+            items += [x["rules"]] + self._link_items("waveform", key)
+        elif sel == "measurement_validity_numerical/measurement":
+            items += [x["rules"]] + self._link_items("measurement", key)
+            ch = m4c["by_measurement"].get(key)
+            if ch is not None:
+                for iid in [ch["item_id"]] + m4c["derived_of"].get(ch["item_id"], []):
+                    for c in m4c["by_item"].get(iid, []):
+                        items += self._item_identity(c["item_a_id"]) + self._item_identity(c["item_b_id"])
+        elif sel == "measurement_validity_numerical/reconciliation":
+            items += [x["rules"]] + [i for m in self._recon_measurements(self.recon[key])
+                                     for i in self._link_items("measurement", measurement_key(m))]
+        elif sel == "measurement_validity_numerical/comparison":
+            c = m4c["comparisons"][key]
+            items += [x["rules"]] + self._item_identity(c["item_a_id"]) + self._item_identity(c["item_b_id"])
+        return items
+
+    def identity_tables(self, evaluation: Any, records: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+        """The decision-applied identity tables for a lifecycle evaluation of ``records`` (new-decision guard and
+        tools). Evidence is this context's own; nothing is written anywhere."""
+        from ..identity import recordings as idr
+        x, m4c = self._m4d(), self._m4c()
+        data = {**self._dataset, "comparisons": list(m4c["comparisons"].values()),
+                "measurement_characteristics": list(m4c["chars"].values())}
+        ev = {"recordings": list(x["recordings"].values()), "recording_evidence_links": list(x["links"].values())}
+        return idr.apply(ev, data, evaluation, records)
+
     def fingerprint(self, version: str, dimension: str, kind: str, key: str) -> Fingerprint | None:
         """Current fingerprint of the evidence for (dimension, target); None when the target does not exist.
-        fp1 is evaluated exactly as released; fp2 adds the M4C evidence (``select_fp2``)."""
+        fp1 is evaluated exactly as released; fp2 adds the M4C evidence (``select_fp2``); fp3 the M4D identity
+        evidence (``select_fp3``)."""
         if version == "fp1":
             items = self.select(dimension, kind, key)
         elif version == "fp2":
             items = self.select_fp2(dimension, kind, key)
+        elif version == "fp3":
+            items = self.select_fp3(dimension, kind, key)
         else:
             raise UnsupportedTarget(f"unknown fingerprint version {version!r}")
         if items is None:

@@ -28,6 +28,21 @@
 * Metadata-free (stripped) copies are never auto-assigned when two or more classes exist.
 * Waveforms are never merged across events (`WAVEFORM_CONTENT_SHARED_ACROSS_EVENTS`).
 
+## Physical recording identity (M4D R2, rule set `id2`)
+
+A *physical recording* is an acquisition by one instrument in one event, distinct from its documents, its waveform
+content and its values. M4D identifies **candidate groups**: `recording_id = rec_ + sha256("rec1|event|instrument|
+canonical reference")[:16]`, where the reference is the one the instrument prints (event file name stem, NOMIS event
+number) or, for a waveform file that states none, `wf:<waveform_id>` (never the content). A shared reference is a
+grouping key, not proof: a group's `identity_status` is `single_document`, `corroborated_by_acquisition_time`,
+`unestablished_candidate_group` (also: no stating document at all, only provisional members) or `conflicting_evidence`. Candidate-group counts are not counts of verified acquisitions; agreeing times corroborate but do not equal independent human verification. Identical samples, identical file hashes, matching counters,
+matching values, timestamps alone or the absence of contradicting evidence never establish identity; contradictory
+evidence is reported, never merged. Documents of a group with a different basis (content duplicate, amplitude match) are
+members, not statements. An explicit `recording_identity` decision (verify = one acquisition, reject = separate
+acquisitions) resolves an ambiguous group without touching the evidence. Association with a receiver deployment is a
+claim resolved through governance, never an overwritten column, and never rests on an unestablished identity. See
+`M4D_STATUS.md`.
+
 ## Assets
 
 `asset_id` = SHA-256 of the bytes (physical identity); occurrences carry event/source/position. See

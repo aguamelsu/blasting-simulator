@@ -92,8 +92,8 @@ def test_production_builds_an_isolated_m4c_dev_snapshot(prod, tmp_path):
     pointer = current_pointer(DEFAULT_OUTPUT_DIR)
     store = new_store(tmp_path, Clock())                                       # synthetic governance only
     dev = devstore.init_dev_database(tmp_path / "dev")
-    r1 = devstore.publish(dev, prod, store.read_state(), "private-m4c")
-    r2 = devstore.publish(dev, prod, store.read_state(), "private-m4c-2")
+    r1 = devstore.publish(dev, prod, store.read_state(), "private-m4c", schema_id=M4C_DEV_SCHEMA_ID)
+    r2 = devstore.publish(dev, prod, store.read_state(), "private-m4c-2", schema_id=M4C_DEV_SCHEMA_ID)
     assert r1.changed and not r2.changed
     info = devstore.inspect(dev)
     assert info["manifest"]["schema_version"] == M4C_DEV_SCHEMA_ID

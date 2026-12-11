@@ -253,6 +253,7 @@ def env(tmp_path):
 
 
 def pub(dev, d, store, run, **kw):
+    kw.setdefault("schema_id", M4C)             # these tests concern the M4C schema (the default is now M4D)
     return devstore.publish(dev, d, store.read_state(), run, production_output_dir=dev.parent / "prod", **kw)
 
 

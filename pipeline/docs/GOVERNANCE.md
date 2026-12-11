@@ -116,6 +116,17 @@ stale. See `MEASUREMENT_COMPARISON.md`.
 decision on a `comparison` requires the evidence and is refused when the comparison is `quantity_definition_unresolved`,
 `unit_unresolved` or `insufficient_association`. Recorded decisions are evaluated exactly as before.
 
+**fp3 (M4D R2).** fp2 unchanged plus recording identity evidence (candidate groups and per-document candidates,
+evidence links, legacy association claims, identity rule digest); adds target kinds `recording` (deployment identity,
+event association) and `recording_identity` (deployment_identity dimension: verify = one acquisition, reject =
+separate acquisitions; nothing else is defined). Decision-derived identity state is never evidence. fp1/fp2 decisions
+keep their interpretation. A policy selects it with `fingerprint_version = "fp3"`. With an fp3 policy the guard also
+requires a `select_value` on a recording's deployment identity to name `new_deployment[:label]` or a deployment of the
+recording's own event and instrument, refuses `verify`/`select_value` on a comparison whose same-acquisition reading
+the identity in effect does not support, and refuses `recording_identity` decisions that are undefined (conflicting
+evidence cannot be verified). Upstream `event_association` decisions gate every effective deployment association. See
+`M4D_STATUS.md`.
+
 ## Lifecycle matrix (tested in `tests/test_governance_engine.py`)
 | Situation | Earlier decision | Dimension state | Cleared by |
 |---|---|---|---|

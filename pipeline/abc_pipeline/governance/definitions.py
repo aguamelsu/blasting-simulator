@@ -101,16 +101,16 @@ LC1: dict[str, Any] = {
                        "reaffirm decision with fresh evidence",
 }
 
-FINGERPRINT_VERSIONS = ("fp1", "fp2")
+FINGERPRINT_VERSIONS = ("fp1", "fp2", "fp3")
 LIFECYCLE_VERSIONS = {"lc1": LC1}
 AUTHORITY_MATRIX_VERSIONS = {"am1": AM1}
 
 
 def definition_texts() -> dict[str, str]:
     """Canonical text of every governance definition this code knows (for bundles and snapshot manifests)."""
-    from .fingerprint import FP1_DEFINITION, fp2_definition
+    from .fingerprint import FP1_DEFINITION, fp2_definition, fp3_definition
     return {"am1": canonical.dumps(AM1), "lc1": canonical.dumps(LC1), "fp1": canonical.dumps(FP1_DEFINITION),
-            "fp2": canonical.dumps(fp2_definition())}
+            "fp2": canonical.dumps(fp2_definition()), "fp3": canonical.dumps(fp3_definition())}
 
 
 def definition_hashes() -> dict[str, str]:

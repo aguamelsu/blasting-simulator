@@ -30,6 +30,8 @@ ever deleted: every entry keeps a row with its status and reasons.
 
 from __future__ import annotations
 
+import json
+
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -280,19 +282,34 @@ def _reference_problem(r: dict[str, Any], by_id: dict[str, dict], effects: dict[
 COMPARISON_OUTCOMES_NOT_DECIDABLE = ("quantity_definition_unresolved", "unit_unresolved", "insufficient_association")
 
 
-def new_decision_guard(policy: dict[str, Any], body: dict[str, Any], context: EvidenceContext | None) -> list[str]:
-    """M4C checks applied when a NEW decision is appended (never to recorded decisions, whose evaluation is unchanged).
+def new_decision_guard(policy: dict[str, Any], body: dict[str, Any], context: EvidenceContext | None,
+                       state: Any = None) -> list[str]:
+    """M4C/M4D checks applied when a NEW decision is appended (never to recorded decisions, whose evaluation is
+    unchanged).
 
-    * A new decision may not use a fingerprint version older than the adopted policy's (no fp1 bypass of the M4C
-      evidence once a policy names fp2). Recorded fp1 decisions keep their fp1 interpretation.
+    * A new decision may not use a fingerprint version older than the adopted policy's (no fp1/fp2 bypass of the M4C
+      or M4D evidence once a policy names a later version). Recorded decisions keep their own interpretation.
     * An outcome decision (or reaffirmation) on a ``comparison`` needs the evidence and is refused when the comparison
       is blocked by an undocumented quantity definition, an unresolved unit or an unresolved association: a
-      numerical-validity decision does not establish those (they stay unresolved; review question Q1).
+      numerical-validity decision does not establish those (they stay unresolved; review question Q1). A ``verify`` or
+      ``select_value`` on a comparison that reads the two items as one acquisition is also refused (M4D) when the
+      identity in effect does not support that reading (unestablished, conflicting or provisional recording identity,
+      distinct recordings): the numbers may come from different physical acquisitions. ``reject`` and
+      ``mark_not_applicable`` stay possible.
+      These identity checks apply only when the adopted policy names fp3 or later.
+    * A ``select_value`` on a recording's deployment identity must name ``new_deployment[:label]`` or an existing
+      deployment (schema-3 or minted by an earlier valid decision) of the recording's own event and instrument.
+    * A ``recording_identity`` decision applies to a candidate group with two or more stating documents and is a
+      ``verify`` (same acquisition; not for conflicting evidence) or a ``reject`` (separate acquisitions): nothing
+      else is defined for identity.
     """
     if body["action"] == "withdraw":
         return []
     problems: list[str] = []
     fv, pv = body.get("fingerprint_version"), policy.get("fingerprint_version")
+    # The identity safeguards need fp3 evidence: under an older policy a decision could not become stale when the
+    # recording identity changes, so M4C behaviour is kept unchanged there.
+    identity_in_scope = pv in FP_VERSIONS and FP_VERSIONS.index(pv) >= FP_VERSIONS.index("fp3")
     if fv in FP_VERSIONS and pv in FP_VERSIONS and FP_VERSIONS.index(fv) < FP_VERSIONS.index(pv):
         problems.append(f"fingerprint version {fv} is older than {pv} named by the adopted policy: a new decision "
                         f"must use {pv} (or later)")
@@ -303,7 +320,80 @@ def new_decision_guard(policy: dict[str, Any], body: dict[str, Any], context: Ev
         elif row is not None and row["outcome"] in COMPARISON_OUTCOMES_NOT_DECIDABLE:
             problems.append(f"comparison outcome {row['outcome']}: a {body['dimension']} decision cannot establish an "
                             "undocumented quantity definition, unit or association (it stays unresolved)")
+        elif row is not None and row["relationship"] != "unresolved" and identity_in_scope and \
+                body["action"] in ("verify", "select_value", "reaffirm"):
+            app = _applicability(context, state, body["target_key"])
+            if app is not None and not app["same_acquisition_supported"]:
+                problems.append(f"same-acquisition applicability is {app['applicability']} ({app['reason']}): the "
+                                "values may come from different physical acquisitions; resolve the recording identity "
+                                "first (reject or not-applicable remain possible)")
+    if body["target_kind"] == "recording_identity" and body["action"] not in ("withdraw", "note"):
+        problems += _identity_problems(body, context)
+    if body["target_kind"] == "recording" and body["dimension"] == "deployment_identity" and \
+            body["action"] == "select_value":
+        problems += _selection_problems(body, context, state)
     return problems
+
+
+def _applicability(context: EvidenceContext, state: Any, comparison_id: str) -> dict[str, Any] | None:
+    if state is not None:
+        records = state.decisions.records
+        ev = evaluate(records, state.authorities.records, context)
+    else:
+        records, ev = [], evaluate([], [], context)
+    tables = context.identity_tables(ev, records)
+    return next((a for a in tables["comparison_identity_applicability"] if a["comparison_id"] == comparison_id), None)
+
+
+def _identity_problems(body: dict[str, Any], context: EvidenceContext | None) -> list[str]:
+    if body["action"] not in ("verify", "reject", "reaffirm"):
+        return [f"{body['action']} is not defined for recording identity (only verify = same acquisition and "
+                "reject = separate acquisitions)"]
+    if context is None:
+        return ["a recording identity decision requires the evidence to check the candidate group"]
+    row = context.target_row("recording", body["target_key"])
+    if row is None:
+        return []
+    if row["record_scope"] != "candidate_group" or \
+            sum(b in ("states_reference", "states_instrument_only")
+                for b in json.loads(row["source_basis_json"]).values()) < 2:
+        return ["only a candidate group with two or more stating documents has an identity to resolve"]
+    if body["action"] == "verify" and row["identity_status"] == "conflicting_evidence":
+        return ["the group's evidence conflicts: a decision cannot override it; reject (separate the documents) "
+                "instead"]
+    return []
+
+
+def _selection_problems(body: dict[str, Any], context: EvidenceContext | None, state: Any) -> list[str]:
+    from ..identity.recordings import NEW_DEPLOYMENT, minted_deployment_id
+    value = body.get("outcome_value") or ""
+    if context is None:
+        return ["a deployment selection for a recording requires the evidence to check the deployment"]
+    rec = context.target_row("recording", body["target_key"])
+    if rec is None:
+        return []                                       # reported by the target check
+    if value == NEW_DEPLOYMENT or (value.startswith(NEW_DEPLOYMENT + ":") and value[len(NEW_DEPLOYMENT) + 1:].strip()):
+        return []
+    same = (rec["event_id"], rec["instrument_id"])
+    dep = context.deployments.get(value)
+    if dep is not None:
+        return [] if (dep["event_id"], dep["instrument_id"]) == same else \
+            [f"deployment {value} belongs to another event or instrument than the recording"]
+    if state is not None:
+        records = state.decisions.records
+        ev = evaluate(records, state.authorities.records, None)
+        for r in records:
+            b = r.get("body") or {}
+            if r["record_type"] == "decision" and ev.effects[r["entry_id"]].entry_status == "valid" and \
+                    b.get("action") == "select_value" and b.get("target_kind") == "recording" and \
+                    (b.get("outcome_value") or "").startswith(NEW_DEPLOYMENT) and \
+                    minted_deployment_id(r["entry_id"]) == value:
+                other = context.target_row("recording", b["target_key"])
+                if other is not None and (other["event_id"], other["instrument_id"]) == same:
+                    return []
+                return [f"deployment {value} was minted for another event or instrument"]
+    return [f"outcome_value {value!r} is neither '{NEW_DEPLOYMENT}[:label]' nor a deployment of the recording's event "
+            "and instrument"]
 
 
 def preview_decision(st: Any, body: dict[str, Any], now: str, context: EvidenceContext | None) -> list[str]:

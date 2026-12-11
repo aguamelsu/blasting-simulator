@@ -136,6 +136,12 @@ A transcription takes a recording reference only when M3 linked its document to 
 mention) **and** that deployment has exactly one stated recording reference (provisional single association).
 Event-level transcriptions (e.g. spreadsheet cells) stay `deployment_unresolved`.
 
+M4D (`4.dev-m4d.2`) adds `recording_evidence_links` (every measurement, waveform, transcription and derived value ->
+candidate recording group and document, or why none) and `comparison_identity_applicability` (whether a comparison's
+items may be read as one acquisition given the identity in effect). cm3 and its numerical results are unchanged: the
+applicability is a separate, current scientific judgement. M4E must consume the effective identity and this applicability, not merely numerical verification decisions. Established recording identity may still require an
+engineering decision (`M4D_STATUS.md`).
+
 ## Pairing and dependence
 Pairs are formed only within one event and never between two different stated recording references; identical values
 never cause a pairing, merge or pooling.

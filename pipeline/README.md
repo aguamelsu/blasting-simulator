@@ -24,7 +24,10 @@ See `docs/M4B_STATUS.md`, `docs/GOVERNANCE.md` and `docs/SCHEMA_HISTORY.md`.
 
 **M4C (approved 2026-12-11, revision R3):** measurement characteristics and deterministic
 comparisons (development schema `4.dev-m4c.2`, rule set `cm3`, fingerprint `fp2`). Production unchanged. See `docs/MEASUREMENT_COMPARISON.md`
-and `docs/M4C_STATUS.md`. M4D-M4E are not yet authorised.
+and `docs/M4C_STATUS.md`.
+**M4D (approved 2026-12-11, revision R3):** physical recording and receiver-deployment identity (development
+schema `4.dev-m4d.2`, identity rule set `id2`, fingerprint `fp3`; recordings are candidate groups until established).
+Production unchanged. See `docs/M4D_STATUS.md`. M4E is not yet authorised.
 
 **Validation status of the Instantel full-header CSV extractor:** both CSV variants are supported, but the
 full-header variant has been validated on *synthetic* files only. It is not validated on real data until a
