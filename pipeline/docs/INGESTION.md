@@ -61,13 +61,17 @@ python -m abc_pipeline verify --dev-dir dev --all-snapshots
 
    | Content disposition | Meaning |
    |---|---|
-   | reuse | a stored extraction is valid: extractor id/version, relevant settings, parser dependencies and the integrity digest all match, and its waveform/asset files exist |
+   | reuse | a stored extraction is valid: extractor id/version, relevant settings, parser dependencies and the integrity digest all match, and the CONTENT of its waveform/asset files is verified (for waveforms: numbers, storage layout and `sample_index`) |
    | extract | new content |
-   | reprocess | stored extraction is stale (extractor, classifier, setting or dependency changed; entry predates M5) or invalid (unreadable, digest mismatch, missing file), or the content was selected with `--reprocess` |
-   | retry (failed before) | the previous attempt failed |
+   | reprocess | stored extraction is stale (extractor, classifier, setting or dependency changed; entry predates M5), invalid (unreadable, digest mismatch, missing or altered file) or lost for previously processed content; or the content was selected with `--reprocess`; or an earlier reprocessing is still pending |
+   | retry (failed before) | the previous first extraction failed |
    | retained | the file is absent: the stored interpretation and its evidence stay as they are |
-3. **Extraction** only for extract/reprocess/retry. A reprocessing that fails keeps the previous intact entry.
-   A stale extraction of a source that is currently unavailable is retained and reported as outdated.
+   | blocked | the file is absent AND previously established evidence cannot be read: a real run refuses to publish |
+3. **Extraction** only for extract/reprocess/retry, always from a private copy whose SHA-256 has been verified to be the
+   content identified at discovery (`cache/staging/`, deleted after each file). A file that changed or disappeared in
+   between is not extracted: it is deferred (`CHANGED_DURING_READ`, retried next run) and reported as `SOURCE_CHANGED`.
+   A reprocessing that fails keeps the previous intact entry and stays **pending** (see below). A stale extraction of a
+   source that is currently unavailable is retained and reported as outdated.
 4. **Derivation and publication** – reconciliation, M4C comparison (cm3), M4D identity (id2) and M4E eligibility (er1)
    are deterministic functions and are **rebuilt from the complete evidence on every publication**; governance
    decisions are re-evaluated by the existing fingerprint rules (fp4). The snapshot is validated and published by one
@@ -96,14 +100,51 @@ eligibility result changes, transient publication retries, and the seconds per s
 A decision becomes stale only when the evidence its fingerprint covers changes. Renames, relocations, duplicates,
 unrelated new events and reprocessing that reproduces the same interpretation leave decisions active.
 
+## Failed or interrupted reprocessing
+
+A first extraction that fails and a reprocessing that fails are different things. A failed first extraction has no
+evidence (`parse_status = parse_failed`). A failed reprocessing keeps the earlier interpretation (`parse_status` stays
+`parsed`) and leaves an open `ingestion_failures` row with code `REPROCESS_FAILED`; reusing the old entry does not count
+as success. The request is recorded in the stored extraction before the first attempt, so an interrupted
+`--reprocess` also stays pending. Every ordinary run tries again while the source is available; the dry run lists it as
+`reprocess` with the reason, `status` counts it, and only a successful attempt clears it and resolves the row.
+
+## Evidence is never dropped because a stored file is gone
+
+Before publishing, every source that the published dataset records as parsed must still have an actual extraction (a
+registered-only entry is not one), and every
+stored waveform and asset it uses must pass content verification. A lost or damaged file is rebuilt from the source when
+the source is available. Otherwise the run stops with an error naming each source (hash prefix and last known path), and
+`CURRENT.json` does not move. To recover, put the source file back anywhere under the raw directory, or restore the
+stored file (`cache/extractions/<sha256>.json`, `waveforms/...`, `assets/...`) from your own copy, and run again.
+Content that was never extracted, or is registered only, may be unavailable without blocking anything.
+
+If content that was extracted before is now classified as something without an extractor, the stored extraction is not
+replaced. With an intact entry this is a failed reprocessing (`REPROCESS_FAILED`, `EXTRACTION_LOST` in the detail):
+the earlier interpretation stays and the reprocessing is pending until the software reads the content again. Without one,
+the run stops. The check is that an extraction exists, not that it is as complete as the earlier one.
+
+The pipeline cannot rebuild a lost extraction from the published tables. Keep `cache/`, `waveforms/` and `assets/`
+together with `snapshots/` when copying or backing up a database.
+
+## Retained evidence is history, not a current observation
+
+Assertions and measurements from modified, removed or superseded documents stay in the dataset. **They must not be read as
+current, independent research observations.** Check `source_paths.path_status` (`present`, `missing`, `superseded`)
+before using a row; the research treatment of superseded evidence is decided in M6/M7.
+
 ## Failure and recovery
 
 * **Any failure before the pointer swap** leaves the previous snapshot current. Running the command again is always safe:
   finished extractions are reused, no evidence is duplicated.
-* **Interrupted run (Ctrl-C, crash)**: the lock is released, or is detected as stale on the next run (the holder's process
-  on this computer no longer exists) and moved aside as `.ingest.lock.stale-*`. A lock held by a live process, or by
-  another computer, is refused with a message; delete the file only when you know no run is active. Temporary snapshot
-  and waveform files left behind are removed under the lock at the next run.
+* **Interrupted run (Ctrl-C, crash)**: running the command again is enough. Temporary snapshot, waveform, asset and
+  staging files left behind are removed under the lock.
+* **One writer per database**: an operating-system lock on `.ingest.lock.guard` is held for the whole run and released by
+  the system when the process ends, however it ends (on Windows possibly a moment after). The guard file stays on disk;
+  do not delete it. `.ingest.lock` records the holder. A record left by a process of this computer that is confirmed not
+  to exist is moved aside as `.ingest.lock.stale-*` and the run proceeds. A live holder, one whose state cannot be
+  determined, a holder on another computer or an unreadable record is refused; delete `.ingest.lock` only when you know no
+  run is active. This is not distributed locking: it does not coordinate two computers sharing a folder.
 * **Transient Windows file-sharing violations (WinError 32/33)** while publishing a snapshot, pointer, waveform or asset
   are retried a bounded number of times (6 attempts, 0.05 s doubling to 1 s, 5 s budget). Other errors are never retried.
   If the retries are exhausted, the original error is chained, every attempt is listed in the message and in
@@ -111,7 +152,13 @@ unrelated new events and reprocessing that reproduces the same interpretation le
   An identical already-published waveform/asset is reused only after it passes full verification. The cause of the
   earlier failures was not established; the pipeline does not assume one and does not touch antivirus settings.
 * **Damaged stored files**: `verify` reports them (non-zero exit); the next `ingest` re-extracts from the source when it is
-  available.
+  available, and otherwise publishes nothing.
+* **What `verify` covers**: for each snapshot it examines it reports two separate things, the snapshot's own tables and
+  the waveform/asset files it refers to (by content). Historical snapshots are examined only with `--all-snapshots`, and
+  `--structure-only` checks no external file and says so. The waveform fingerprint covers the numbers only; the check also
+  requires the stored layout (`sample_index` int32 first, then float64 channels) and `sample_index` = 0 .. n-1, from which
+  time is computed. Column names are not checked: recordings with the same numbers share a file, and each recording's
+  native names come from `waveform_registry`.
 
 ## Source preservation guarantees
 
@@ -139,8 +186,12 @@ such as `deployments` still combine the retained earlier content of the event.
 
 ## Limitations
 
-* Every file is hashed on every run; there is no faster "metadata only" mode.
+* Every file is hashed on every run, and every stored waveform/asset is verified by content; there is no faster
+  "metadata only" mode.
 * A stored extraction made before M5 has no profile or digest and is reprocessed once.
+* A full-header CSV entry written by M5 R1 records `components_observed` under the old convention. Its profile lacks
+  `instantel_components_observed`, so it is reported as outdated and reprocessed when its source is available; no manual
+  step is needed. Without the source it is retained and reported as outdated.
 * Rule-set versions (cm3, id2, er1, fp4) are unchanged. cm3 stays conservative: a NOMIS report whose PPV row prints
   `N/A` makes the values of that report `undocumented` rather than assuming a mapping (the channel labels are correct and
   preserved).

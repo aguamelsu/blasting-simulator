@@ -110,11 +110,11 @@ def extract_full(path: Path) -> tuple[Extraction, ParsedCsv]:
                            "disagree: the expected component scheme is not established")
     else:
         expected = header_geo or column_geo
-    geophone = [c for c in column_geo if f"{c}PPV" in kv]                # observed: a PPV key is present
+    geophone = [c for c in column_geo if f"{c}PPV" in kv]                # reported: a PPV key is present
     mic = [c for c in parsed.columns if is_mic(c) and "MicPSPL" in kv]
     if expected:
         acq["component_scheme"] = "|".join(expected)
-        acq["components_observed"] = "|".join(geophone)
+        acq["components_observed"] = "|".join(c for c in geophone if _value_unit(kv[f"{c}PPV"]))   # readable value
     for c in expected:                                                   # absent / unreadable are kept, never invented
         if f"{c}PPV" not in kv:
             ex.assertions.append(Assertion("deployment", f"not_reported.ppv.{c}", None, f"csv:header:{c}PPV", None))

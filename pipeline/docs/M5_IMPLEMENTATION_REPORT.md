@@ -1,6 +1,9 @@
 # M5 implementation report - incremental ingestion, controlled reprocessing and synchronization
 
-Starting checkpoint: `5259dbd384c27e54a9e435951a8220307c9df51d` (M4E). **Nothing is committed or pushed.** M6 is not begun.
+Starting checkpoint: `5259dbd384c27e54a9e435951a8220307c9df51d` (M4E). This report describes **M5 R1**, commit
+`433958c3e8108de61638a5e6c1f888406b1cd367` on `m5-review`, which was not approved as it stood. The R2 corrections
+(`M5_R2_CORRECTIONS.md`) supersede sections 4, 9, 15, 16 and 17 below where they differ, and R3
+(`M5_R3_CORRECTIONS.md`) completes them. **M5 was approved at R3 on 2026-12-12** (`M5_STATUS.md`). M6 is not begun.
 
 ## 1. Existing infrastructure reused
 No parallel ingestion, registry, identity or snapshot framework. Reused: discovery/hashing (`discovery`, `registry`), the extractor
@@ -113,4 +116,5 @@ event-level aggregates retain earlier content by design; the real-data tests cov
 CSV changes were validated on synthetic documents only (their behaviour on real documents with those features is unverified); governance must be initialised before development ingestion.
 
 ## 18. Git status
-Branch `main`, HEAD `5259dbd`. Modified and new files as listed in section 13; nothing staged, committed or pushed.
+M5 R1: commit `433958c` on `m5-review`. The R2/R3 corrections and the approval record form the corrective commit that
+follows it; see `M5_STATUS.md`.

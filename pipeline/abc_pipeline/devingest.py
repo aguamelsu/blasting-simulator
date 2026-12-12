@@ -36,6 +36,7 @@ from .config import Config
 from .discovery import scan_raw_root
 from .eligibility.tables import INPUT_TABLE_NAMES as M4E_INPUT
 from .equivalence import table_changes
+from .filechecks import FileChecks, snapshot_references
 from .governance import GovernanceStore
 from .ingest import IngestError, build_dataset, check_scan_is_plausible, require_raw_dir
 from .logging_setup import setup_logging
@@ -94,7 +95,8 @@ class IngestReport:
                f"distinct contents : {self.distinct_contents} among the discovered occurrences",
                f"extraction plan   : {s.get('reuse', 0)} reuse, {s.get('extract', 0)} extract, {s.get('reprocess', 0)} reprocess, "
                f"{s.get('retry_failed', 0)} retry (failed before), {s.get('retained', 0)} retained (source unavailable), "
-               f"{s.get('pending_unavailable', 0)} pending (unavailable)"]
+               f"{s.get('pending_unavailable', 0)} pending (unavailable)"
+               + (f", {s['blocked']} BLOCKED (evidence cannot be read)" if s.get("blocked") else "")]
         if self.reprocess_reasons:
             out.append("reprocess reasons : " + "; ".join(f"{k} x{v}" for k, v in self.reprocess_reasons.items()))
         if self.execution:
@@ -246,7 +248,8 @@ def _body(cfg: Config, dev_dir: Path, rep: IngestReport, dry: bool, selection: s
     rep.timings["discovery"] = time.monotonic() - t
     check_scan_is_plausible(cfg, prior, scan)
     t = time.monotonic()
-    plan = syncplan.build_plan(prior, scan, dev_dir, selection)
+    checks = FileChecks(dev_dir)                       # each stored file is verified once per run
+    plan = syncplan.build_plan(prior, scan, dev_dir, selection, checks)
     rep.timings["planning"] = time.monotonic() - t
     rep.occurrences = plan.occurrence_counts()
     rep.occurrences_discovered = len(plan.occurrences)
@@ -267,13 +270,15 @@ def _body(cfg: Config, dev_dir: Path, rep: IngestReport, dry: bool, selection: s
     run_id = rep.run_id
     fsretry.COUNTERS.reset()
     waveforms.COUNTERS.update(written=0, reused=0)
-    built = build_dataset(cfg, dev_dir, prior, scan, run_id, now, plan.forced)
+    built = build_dataset(cfg, dev_dir, prior, scan, run_id, now, plan.forced, checks)
     rep.timings.update({k: v for k, v in built.timings.items() if k != "registry_merge"})
     ex = dict(built.extraction)
     ex["parse_failures"] = len(built.failures)
     rep.execution = ex
     rep.waveforms = dict(waveforms.COUNTERS)
     rep.failures = [{"source": f.source_id, "code": f.code, "detail": f.detail} for f in built.failures]
+    if ex.get("changed_during_run"):
+        rep.warnings.append(f"{ex['changed_during_run']} file(s) changed after discovery and were deferred to the next run")
     for sid in ex.get("reprocessed_changed_ids", []):
         rep.warnings.append(f"source {sid[:12]}: reprocessing changed the extracted interpretation (see evidence changes)")
     reg = built.tables["source_registry"]
@@ -321,16 +326,26 @@ def status(dev_dir: Path) -> list[str]:
            f"open review flags: {sum(1 for f in prior['review_flags'] if f['status'] == 'open')}"]
     states: dict[str, int] = {}
     reasons: dict[str, int] = {}
+    pending = lost = 0
+    checks = FileChecks(dev_dir)
     present_ids = {p["source_id"] for p in paths if p["path_status"] == "present"}
     for r in reg:
-        st = extract.cache_status(dev_dir, r["source_id"])
-        key = st.state + ("" if r["source_id"] in present_ids or st.state == "valid" else " (source unavailable)")
+        st = extract.cache_status(dev_dir, r["source_id"], checks, r["parse_status"])
+        present = r["source_id"] in present_ids
+        key = st.state + ("" if present or st.state == "valid" else " (source unavailable)")
         states[key] = states.get(key, 0) + 1
         for why in st.reasons:
             reasons[why] = reasons.get(why, 0) + 1
+        pending += bool(st.pending)
+        lost += r["parse_status"] == "parsed" and st.state in ("absent", "invalid")
     out.append("stored extractions: " + ", ".join(f"{k} {v}" for k, v in sorted(states.items())))
     for why, n in sorted(reasons.items()):
         out.append(f"  {n} x {why}")
+    if pending:
+        out.append(f"reprocessing pending (earlier interpretation retained): {pending}")
+    if lost:
+        out.append(f"parsed sources with a lost or damaged stored extraction: {lost} "
+                   "(publication blocked unless each source can be read again)")
     stale = _stale(full)
     out.append(f"decisions         : {len(full.get('decision_effects', []))} total, {len(stale)} stale")
     runs = dev_dir / "logs" / "runs.jsonl"
@@ -348,9 +363,10 @@ def status(dev_dir: Path) -> list[str]:
 
 
 def verify(dev_dir: Path, *, deep: bool = True, all_snapshots: bool = False) -> tuple[bool, list[str]]:
-    """Validate the current development snapshot (and optionally every historical one) and that every waveform and asset
-    it references is present and intact. Read-only."""
-    from . import assets as asset_store
+    """Validate the current development snapshot (and optionally every historical one). Read-only.
+
+    Two different things are verified and reported separately, for each snapshot examined: its own TABLES, and the
+    waveform and asset FILES it refers to (by content). Historical snapshots are examined only with ``all_snapshots``."""
     dev_dir = Path(dev_dir)
     out: list[str] = []
     ok = True
@@ -358,6 +374,7 @@ def verify(dev_dir: Path, *, deep: bool = True, all_snapshots: bool = False) -> 
     if pointer is None:
         return True, [f"No snapshot published in {dev_dir}"]
     sid = pointer["snapshot_id"]
+    checks = FileChecks(dev_dir)
     try:
         info = devstore.validate_snapshot(devstore.snapshot_path(dev_dir, sid), sid, deep=deep)
     except devstore.DevStoreError as exc:
@@ -365,30 +382,24 @@ def verify(dev_dir: Path, *, deep: bool = True, all_snapshots: bool = False) -> 
     out.append(f"CURRENT {sid}: OK (schema {info['schema_version']}, "
                f"{'content hashes and derived tables verified' if deep else 'structure only'})")
     if deep:
-        problems = []
-        for w in info["tables"]["waveform_registry"]:
-            p = waveforms.verify_file(dev_dir, w["waveform_path"], w["content_fingerprint"], w["n_samples"], deep=True)
-            if p:
-                problems.append(f"waveform {w['waveform_id']}: {p}")
-        for a in info["tables"]["engineering_assets"]:
-            p = asset_store.verify_file(dev_dir, a["storage_path"], a["asset_id"], a["size_bytes"], deep=True)
-            if p:
-                problems.append(f"asset {a['asset_id'][:12]}: {p}")
-        if problems:
-            ok = False
-            out += ["referenced files: FAILED"] + [f"  - {p}" for p in problems[:20]]
-        else:
-            out.append(f"referenced files: {len(info['tables']['waveform_registry'])} waveform and "
-                       f"{len(info['tables']['engineering_assets'])} asset file(s) present and intact")
+        ok, text = snapshot_references(devstore.snapshot_path(dev_dir, sid), checks)
+        out += text.split("\n")
+    else:
+        out.append("referenced files: not checked (structure only)")
     if all_snapshots:
         for d in sorted((dev_dir / store.SNAPSHOT_DIR).iterdir()):
             if d.is_dir() and not d.name.startswith(store.TMP_PREFIX) and d.name != sid:
                 try:
                     r = devstore.validate_snapshot(d, d.name, deep=deep)
-                    out.append(f"snapshot {d.name}: OK (schema {r['schema_version']})")
                 except devstore.DevStoreError as exc:
                     ok = False
                     out.append(f"snapshot {d.name}: FAILED\n  - " + "\n  - ".join(exc.problems))
+                    continue
+                files_ok, text = (snapshot_references(d, checks) if deep
+                                  else (True, "referenced files: not checked (structure only)"))
+                ok = ok and files_ok
+                out.append(f"snapshot {d.name}: {'OK' if files_ok else 'FAILED'} (schema {r['schema_version']}); "
+                           f"{'tables verified' if deep else 'table structure only'}; {text}")
     return ok, out
 
 

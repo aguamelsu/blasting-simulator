@@ -36,8 +36,13 @@ Precedence for the displayed text of agreeing values: blast report > workbook > 
 
 ## Component schemes and positional channel assignment (M5)
 
-*Expected* components come from the document's documented header or layout; *observed* components are the ones that carry a
-value. They are recorded separately (`acquisition.component_scheme` = expected, `acquisition.components_observed`).
+Four terms, used the same way by both extractors:
+
+* **expected** components come from the document's documented header or layout (`acquisition.component_scheme`);
+* **reported** fields are the ones present in the document; an expected component with no field is `not_reported.*`
+  (Instantel CSV) or a printed `N/A` (`not_available.*`, NOMIS);
+* **observed** components are the ones with a readable numerical value (`acquisition.components_observed`);
+* a field that is present but cannot be read is `unreadable.*`. It is reported, not observed.
 
 * **NOMIS (`nomis_pdf-2`)**: the geophone components expected are the channel names printed before `Air Overpressure`. Values
   are assigned to channels by their position in the row, and a printed `N/A` (or an unreadable value) keeps its position -

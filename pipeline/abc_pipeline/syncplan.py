@@ -31,6 +31,8 @@ Source (content) disposition
 * ``reprocess``            - stored extraction unusable or explicitly selected; the reasons are listed.
 * ``retry_failed``         - failed on a previous attempt (failures are never cached).
 * ``retained``             - source currently unavailable: its stored evidence is kept (never deleted).
+* ``blocked``              - previously established evidence cannot be read and the source is unavailable: a real run
+                             refuses to publish until the source or the stored file is restored.
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from typing import Any, Iterable
 
 from . import extract
 from .discovery import ScanResult
+from .filechecks import FileChecks
 
 MIN_PREFIX = 8
 
@@ -104,7 +107,7 @@ class Occurrence:
 @dataclass
 class SourceAction:
     source_id: str
-    action: str                     # reuse | extract | reprocess | retry_failed | retained | pending_unavailable
+    action: str                     # reuse|extract|reprocess|retry_failed|retained|pending_unavailable|blocked
     reasons: list[str] = field(default_factory=list)
     doc_type: str | None = None
     available: bool = True
@@ -131,7 +134,7 @@ class Plan:
     def source_counts(self) -> dict[str, int]:
         c = Counter(a.action for a in self.sources.values())
         return {k: c.get(k, 0) for k in ("reuse", "extract", "reprocess", "retry_failed", "retained",
-                                         "pending_unavailable")}
+                                         "pending_unavailable", "blocked")}
 
     @property
     def to_process(self) -> list[str]:
@@ -155,7 +158,7 @@ def _parent(path: str) -> str:
 
 
 def build_plan(prior: dict[str, list[dict[str, Any]]] | None, scan: ScanResult, output_dir: Path,
-               selection: Selection = Selection()) -> Plan:
+               selection: Selection = Selection(), checks: FileChecks | None = None) -> Plan:
     """Classify the scan against the published state and decide what each source content needs."""
     prior = prior or {}
     registry = {r["source_id"]: r for r in prior.get("source_registry", [])}
@@ -236,35 +239,48 @@ def build_plan(prior: dict[str, list[dict[str, Any]]] | None, scan: ScanResult, 
         plan.missing.append((r["event_id"], p, s))
 
     # ---- per-content disposition --------------------------------------------------------------------------------
+    checks = checks or FileChecks(output_dir)
     available = {s for _e, _p, s in observed}
     failed_before = {r["source_id"] for r in registry.values() if r.get("parse_status") == "parse_failed"}
     for sid in sorted(available | set(registry)):
         row = registry.get(sid)
         doc_type = row.get("doc_type") if row else None
-        st = extract.cache_status(output_dir, sid)
+        established = row.get("parse_status") if row else None
+        st = extract.cache_status(output_dir, sid, checks, established)
         doc_type = doc_type or (st.entry.doc_type if st.entry else None)
         is_avail = sid in available
         act = SourceAction(sid, "reuse", [], doc_type, is_avail)
+        pending = [f"reprocessing is pending: an earlier attempt has not succeeded ({st.pending['code']})"] \
+            if st.pending else []
         if not is_avail:
             if st.state in ("valid", "stale"):
                 act.action = "retained"
-                act.reasons = ["source unavailable; stored evidence kept"] + (
+                act.reasons = ["source unavailable; stored evidence kept"] + pending + (
                     [f"stored extraction is outdated: {'; '.join(st.reasons)}"] if st.state == "stale" else [])
-            elif st.state == "invalid":
+                if pending:
+                    plan.warnings.append(f"source {sid[:12]} is unavailable and its {pending[0]}")
+            elif established == "registered_only":
                 act.action = "retained"
-                act.reasons = ["source unavailable; stored extraction damaged: " + "; ".join(st.reasons)]
-                plan.warnings.append(f"source {sid[:12]}: stored extraction is damaged and the source is unavailable")
+                act.reasons = ["source unavailable; registered only, nothing was ever read from it"]
+            elif established == "parsed" or st.state == "invalid":
+                act.action = "blocked"
+                act.reasons = ["previously established evidence cannot be read (stored extraction or file missing or "
+                               "damaged) and the source is unavailable"]
+                plan.warnings.append(f"source {sid[:12]}: publication would be refused until the source or the stored "
+                                     "file is restored")
             else:
                 act.action = "pending_unavailable"
                 act.reasons = ["never extracted and currently unavailable"]
         elif sid in plan.forced:
             act.action, act.reasons = "reprocess", ["explicitly requested"]
+        elif pending:
+            act.action, act.reasons = "reprocess", pending
         elif st.state == "valid":
             act.action = "reuse"
-        elif st.state == "stale":
+        elif st.state in ("stale", "invalid"):
             act.action, act.reasons = "reprocess", list(st.reasons)
-        elif st.state == "invalid":
-            act.action, act.reasons = "reprocess", list(st.reasons)
+        elif established in ("parsed", "registered_only"):
+            act.action, act.reasons = "reprocess", ["stored extraction is missing for previously processed content"]
         elif sid in failed_before:
             act.action, act.reasons = "retry_failed", ["failed on a previous attempt"]
         else:

@@ -169,6 +169,7 @@ def _cmd_verify_dev(args: argparse.Namespace, dev_dir: Path) -> int:
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
+    from .filechecks import FileChecks, snapshot_references
     from .store import SNAPSHOT_DIR, SnapshotIntegrityError, TMP_PREFIX, snapshot_path, validate_current, validate_snapshot
 
     cfg = _cfg(args)
@@ -183,6 +184,16 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         return 0
     print(f"CURRENT {info['snapshot_id']}: OK (schema {info['schema_version']}, {len(info['tables'])} tables, "
           f"{'content hashes verified' if deep else 'structure only'})")
+    checks = FileChecks(out)
+
+    def references(snapshot_id: str) -> None:
+        nonlocal failed
+        ok, text = (snapshot_references(snapshot_path(out, snapshot_id), checks) if deep
+                    else (True, "referenced files: not checked (structure only)"))
+        failed = failed or not ok
+        print(f"  {text}")
+
+    references(info["snapshot_id"])
     if args.all_snapshots:
         for d in sorted((out / SNAPSHOT_DIR).iterdir()):
             if d.is_dir() and not d.name.startswith(TMP_PREFIX) and d.name != info["snapshot_id"]:
@@ -192,7 +203,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                     if r["unenforced_constraints"]:
                         note += (f"; frozen definition {r['definition_provenance']} - primary/foreign keys and value "
                                  "constraints unknown, not enforced")
-                    print(f"snapshot {d.name}: OK (schema {r['schema_version']}, {len(r['tables'])} tables{note})")
+                    print(f"snapshot {d.name}: tables OK (schema {r['schema_version']}, {len(r['tables'])} tables{note})")
+                    references(d.name)
                 except SnapshotIntegrityError as exc:
                     failed = True
                     print(f"snapshot {d.name}: FAILED\n  - " + "\n  - ".join(exc.problems))

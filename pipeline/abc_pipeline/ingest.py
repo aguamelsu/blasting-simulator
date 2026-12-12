@@ -11,14 +11,15 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from pathlib import Path
 
-from . import __version__, assets as asset_store, curate, derive, extract, flags, registry, store, waveforms
+from . import __version__, curate, derive, extract, flags, registry, store
 from .config import Config
-from .discovery import ScanResult, scan_raw_root
+from .discovery import FileObservation, ScanResult, scan_raw_root
+from .filechecks import FileChecks
 from .logging_setup import setup_logging
 from .runlog import RunLock, append_run, new_run_id
 from .schemas import validate_dataset
@@ -68,26 +69,68 @@ def require_raw_dir(cfg: Config) -> None:
         )
 
 
+def defer_changed(scan: ScanResult, changed: set[str]) -> ScanResult:
+    """The scan with the files that changed after discovery treated like any other file that changed while being read:
+    deferred, so that nothing is recorded about them this run and they are retried on the next."""
+    def observe(f: FileObservation) -> FileObservation:
+        if f.abs_path not in changed:
+            return f
+        return FileObservation(f.relative_path, f.event_id, "deferred", "read", "CHANGED_DURING_READ", f.size_bytes)
+    return replace(scan, events=[replace(ev, files=[observe(f) for f in ev.files]) for ev in scan.events])
+
+
+def require_established_evidence(tables: dict[str, list[dict[str, Any]]], previous: dict[str, dict[str, Any]],
+                                 entries: dict[str, extract.Entry], failures: list[extract.Failure]) -> None:
+    """Refuse to publish when evidence established earlier cannot be read this run (M5-05): a source that was parsed
+    must still have an actual extraction (a registered-only entry is not one), and a damaged stored file must be
+    repairable."""
+    failed = {f.source_id: f"{f.code}: {f.detail}" for f in failures}
+    lost = {sid for sid, row in previous.items()
+            if row["parse_status"] == "parsed" and (sid not in entries or entries[sid].extraction is None)}
+    lost |= {f.source_id for f in failures if f.code == "STORED_FILE_INVALID"}
+    if not lost:
+        return
+    where = {p["source_id"]: p["relative_path"] for p in tables["source_paths"]}
+    lines = [f"source {sid[:12]} ({where.get(sid, 'path unknown')}): "
+             + failed.get(sid, "its stored extraction is missing or damaged and the source file is not available")
+             for sid in sorted(lost)]
+    raise IngestError(
+        "Previously established evidence cannot be read; nothing was published and the current snapshot is unchanged:\n  "
+        + "\n  ".join(lines[:20])
+        + "\nRestore the source file (anywhere under the raw directory) or the stored extraction / waveform / asset "
+          "file it needs, then run again. If the source is present and reports EXTRACTION_LOST, the installed classifier "
+          "or extractor no longer reads it: correct the software, not the file.")
+
+
 def build_dataset(cfg: Config, output_dir: Path, prior: dict[str, Any] | None, scan: ScanResult, run_id: str,
-                  now: dt.datetime, force: frozenset[str] | set[str] = frozenset()) -> Built:
+                  now: dt.datetime, force: frozenset[str] | set[str] = frozenset(),
+                  checks: FileChecks | None = None) -> Built:
     """Scan -> registry merge -> extraction (cache-backed) -> derivation -> validation. Writes only content-addressed
     waveform/asset files and extraction cache entries (all idempotent and written before any snapshot)."""
     timings: dict[str, float] = {}
+    checks = checks or FileChecks(output_dir)
+    previous = {r["source_id"]: r for r in (prior or {}).get("source_registry", [])}
     t = time.monotonic()
     tables, stats = registry.apply_scan(prior, scan, run_id, now)
     timings["registry_merge"] = time.monotonic() - t
 
     # --- classify + extract (cache-backed), then derive the dependent tables ---
     t = time.monotonic()
-    available = {f.sha256: Path(f.abs_path) for ev in scan.scanned() for f in ev.files if f.status == "ok"}
+    available: dict[str, list[Path]] = {}
+    for ev in scan.scanned():
+        for f in ev.files:
+            if f.status == "ok":
+                available.setdefault(f.sha256, []).append(Path(f.abs_path))
     entries, failures, ex_stats = extract.run_extraction(
-        output_dir, [r["source_id"] for r in tables["source_registry"]], available, force)
+        output_dir, [r["source_id"] for r in tables["source_registry"]], available, force,
+        previous=previous, checks=checks)
     timings["extraction"] = time.monotonic() - t
-    unrecoverable = [f for f in failures if f.code == "STORED_FILE_INVALID"]
-    if unrecoverable:
-        raise IngestError("Stored waveform/asset file(s) are missing or corrupt and their source files are unavailable; "
-                          "nothing was published. Restore the source or the waveform file: "
-                          + ", ".join(f.source_id[:12] for f in unrecoverable))
+    require_established_evidence(tables, previous, entries, failures)
+    changed = set(ex_stats.pop("changed_paths"))
+    ex_stats["changed_during_run"] = len(changed)
+    if changed:
+        scan = defer_changed(scan, changed)
+        tables, stats = registry.apply_scan(prior, scan, run_id, now)
     registry.apply_extraction(tables, scan, entries, failures, run_id)
     t = time.monotonic()
     derived = derive.build(tables, entries, output_dir, run_id)
@@ -107,12 +150,11 @@ def build_dataset(cfg: Config, output_dir: Path, prior: dict[str, Any] | None, s
     t = time.monotonic()
     errors = validate_dataset(tables)
     for w in tables["waveform_registry"]:  # the registry must never point at missing/invalid files
-        problem = waveforms.verify_file(output_dir, w["waveform_path"], w["content_fingerprint"],
-                                        w["n_samples"], deep=False)
+        problem = checks.waveform(w["waveform_path"], w["content_fingerprint"], w["n_samples"])
         if problem:
             errors.append(f"waveform_registry {w['waveform_id']}: {problem}")
     for a in tables["engineering_assets"]:  # the registry must never point at missing/invalid asset files
-        problem = asset_store.verify_file(output_dir, a["storage_path"], a["asset_id"], a["size_bytes"], deep=False)
+        problem = checks.asset(a["storage_path"], a["asset_id"], a["size_bytes"])
         if problem:
             errors.append(f"engineering_assets {a['asset_id'][:12]}: {problem}")
     timings["dataset_validation"] = time.monotonic() - t

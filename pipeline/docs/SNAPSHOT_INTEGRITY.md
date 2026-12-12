@@ -57,3 +57,9 @@ an actionable error is raised.
   snapshot. The check detects accidental damage and inconsistent edits, not an adversary.
 * Waveform and asset files referenced by tables are verified by ingestion (`asset_store.verify_file`, waveform
   registry checks), not by `verify`.
+
+## Snapshot tables and referenced files (M5)
+
+A snapshot's tables and the waveform/asset files they refer to are verified separately. `verify` reports
+`referenced files: ...` for the current snapshot, and with `--all-snapshots` for each historical one, by content
+(waveform fingerprint, storage layout and `sample_index` = 0 .. n-1; asset SHA-256). `--structure-only` checks no external file and says so.

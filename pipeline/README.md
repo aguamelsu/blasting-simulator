@@ -13,8 +13,8 @@ assumes a time zone or an unsupported hour, targeted discrepancy flags, and conf
 independent corroboration and a disputed time stays provisional (`events.detonation_time_status`, `docs/TIME.md`).
 The views `event_quality` / `event_research_eligibility` keep separate quality dimensions and make provisional
 events `exploratory_only` by default (`docs/RESEARCH_ELIGIBILITY.md`). **Not yet implemented:** comprehensive reconciliation of report values
-against waveforms (M4), incremental enhancements beyond what the extractors need (M5), historical workbook
-import (M6), final notebooks (M7). Documentation: `docs/` (`SCHEMA.md`, `ENGINEERING_ASSETS.md`,
+against waveforms (M4; since delivered, below), incremental enhancements beyond what the extractors need (M5; since
+delivered, below), historical workbook import (M6), final notebooks (M7). Documentation: `docs/` (`SCHEMA.md`, `ENGINEERING_ASSETS.md`,
 `DOCUMENT_EXTRACTORS.md`, `TIME.md`, `IDENTITY.md`, `RECONCILIATION.md`, `RESEARCH_ELIGIBILITY.md`,
 `MILESTONE4_PROPOSAL.md`).
 
@@ -31,9 +31,11 @@ Production unchanged. See `docs/M4D_STATUS.md`.
 **M4E (approved by the independent reviewer, Revision R2, development stage):** purpose-specific research eligibility (development schema
 `4.dev-m4e.1`, rule set `er1` - development-only, not final scientific approval, fingerprint `fp4`). There is no universal eligible flag; every
 result belongs to one purpose and grain. See `docs/ELIGIBILITY.md` and `docs/M4E_STATUS.md`. **Milestone 4 is complete.**
-**M5 (implemented, awaiting independent review):** incremental ingestion, controlled reprocessing, publication retry (D08) and
-synchronization reporting for an isolated development database, plus the NOMIS positional-assignment and component-scheme
-corrections. No schema change. See `docs/INGESTION.md` and `docs/M5_STATUS.md`.
+**M5 (approved by the independent reviewer 2026-12-12, Revision R3, development stage):** incremental ingestion, controlled
+reprocessing, publication retry (D08) and synchronization reporting for an isolated development database, content
+verification of stored files, protection of previously established evidence, and the NOMIS positional-assignment and
+component-scheme corrections. No schema change; production not migrated. See `docs/INGESTION.md` and `docs/M5_STATUS.md`.
+M6 is not begun.
 
 **Validation status of the Instantel full-header CSV extractor:** both CSV variants are supported, but the
 full-header variant has been validated on *synthetic* files only. It is not validated on real data until a

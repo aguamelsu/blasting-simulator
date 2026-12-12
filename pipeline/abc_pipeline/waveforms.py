@@ -134,10 +134,29 @@ def _to_table(columns: list[str], samples: np.ndarray) -> pa.Table:
 
 
 def read_samples(output_dir: Path, rel: str) -> tuple[list[str], np.ndarray]:
-    table = pq.read_table(Path(output_dir) / rel)
+    return _samples(pq.read_table(Path(output_dir) / rel))
+
+
+def _samples(table: pa.Table) -> tuple[list[str], np.ndarray]:
     columns = [n for n in table.column_names if n != "sample_index"]
     arr = np.column_stack([table[c].to_numpy() for c in columns]) if columns else np.empty((0, 0))
     return columns, arr
+
+
+def _structure_problem(table: pa.Table) -> str | None:
+    """What the fingerprint cannot see (M5-06): the layout of the stored table and its ``sample_index``, from which
+    ``access.load_waveform`` computes time. Channel names are not checked: files with the same numbers are shared."""
+    names, types = table.column_names, table.schema.types
+    if not names or names[0] != "sample_index" or names.count("sample_index") != 1:
+        return "sample_index is not the first column of the stored table"
+    if types[0] != pa.int32():
+        return f"sample_index is stored as {types[0]}, not int32"
+    if len(types) < 2 or any(t != pa.float64() for t in types[1:]):
+        return "the channel columns are not all float64"
+    index = table.column(0)
+    if index.null_count or not np.array_equal(index.to_numpy(), np.arange(table.num_rows)):
+        return "sample_index is not the contiguous sequence 0 .. n_samples - 1"
+    return None
 
 
 def verify_file(output_dir: Path, rel: str, expected_fp: str | None = None, expected_rows: int | None = None,
@@ -150,10 +169,13 @@ def verify_file(output_dir: Path, rel: str, expected_fp: str | None = None, expe
         meta = pq.read_metadata(path)
         if expected_rows is not None and meta.num_rows != expected_rows:
             return f"row count {meta.num_rows} != {expected_rows}"
-        if deep and expected_fp is not None:
-            _, arr = read_samples(output_dir, rel)
-            if fingerprint(arr) != expected_fp:
-                return "content fingerprint mismatch"
+        if deep:
+            table = pq.read_table(path)
+            problem = _structure_problem(table)
+            if problem:
+                return problem
+            if expected_fp is not None and fingerprint(_samples(table)[1]) != expected_fp:
+                return "content fingerprint mismatch"         # covers the number of channels as well
     except Exception as exc:  # noqa: BLE001 - any read failure means invalid
         return f"unreadable: {exc}"
     return None

@@ -7,6 +7,7 @@ idempotency is not affected by them.
 
 from __future__ import annotations
 
+import ctypes
 import datetime as dt
 import json
 import logging
@@ -14,7 +15,7 @@ import os
 import socket
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 log = logging.getLogger("abc_pipeline.runlog")
 
@@ -49,77 +50,153 @@ def _holder(path: Path) -> tuple[int | None, str | None]:
     return None, None
 
 
-def process_is_running(pid: int) -> bool:
-    """True when a process with this id exists on this computer (conservative: unknown counts as running)."""
+def _windows_process_state(pid: int, kernel32: Any, last_error: Callable[[], int]) -> str:
+    handle = kernel32.OpenProcess(0x1000, False, pid)                # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        # 87 ERROR_INVALID_PARAMETER: there is no such process. 5 ERROR_ACCESS_DENIED: it exists. Else: nothing known.
+        return {87: "absent", 5: "running"}.get(last_error(), "unknown")
+    try:
+        code = ctypes.c_ulong()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return "unknown"
+        return "running" if code.value == 259 else "absent"          # 259 STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def process_state(pid: int) -> str:
+    """``running``, ``absent`` (confirmed not to exist on this computer) or ``unknown`` (never treated as absent)."""
+    if not 0 < pid <= 0xFFFFFFFF:
+        return "unknown"
     if pid == os.getpid():
-        return True
+        return "running"
     if os.name == "nt":
-        import ctypes
-        kernel32 = ctypes.windll.kernel32
-        handle = kernel32.OpenProcess(0x1000, False, pid)           # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return ctypes.get_last_error() == 5 or kernel32.GetLastError() == 5   # access denied: it exists
-        try:
-            code = ctypes.c_ulong()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return True
-            return code.value == 259                                  # STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(handle)
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        return _windows_process_state(pid, kernel32, ctypes.get_last_error)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
-        return False
+        return "absent"
     except PermissionError:
-        return True
-    return True
+        return "running"
+    except (OSError, OverflowError):
+        return "unknown"
+    return "running"
+
+
+_GUARD_OFFSET = 1 << 30      # the locked byte lies far past the (empty) content, so reading the file is not blocked
+
+
+def _lock_guard(path: Path) -> int | None:
+    """Take an exclusive operating-system lock on ``path``; None when another holder has it. The system releases it
+    when the holding process ends, however it ends."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT)
+    try:
+        os.lseek(fd, _GUARD_OFFSET, os.SEEK_SET)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _unlock_guard(fd: int) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, _GUARD_OFFSET, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)
 
 
 class RunLock:
     """Exclusive lock so two runs cannot write the same database concurrently.
 
-    The lock file records the holder (process id, host). A lock whose holder is a process of THIS computer that no
-    longer exists is stale (a crashed or killed run): it is moved aside (atomically; one contender wins) and the lock is
-    taken. A live holder, a holder on another computer or an unreadable lock is never broken automatically."""
+    Two files. ``.ingest.lock.guard`` carries an operating-system lock held for the whole run: it is what excludes a
+    second run on this computer, so a holder record is only ever examined, replaced or removed by one process at a time.
+    It stays on disk (deleting it would reopen the race). ``.ingest.lock`` is the holder record (process id, host,
+    ownership token). A record left by a process of THIS computer that is confirmed not to exist is stale (a crashed or
+    killed run): it is moved aside and the lock is taken. A live or unclassifiable holder, a holder on another computer
+    or an unreadable record is never broken automatically. This is not distributed locking."""
 
     def __init__(self, output_dir: Path):
         self.path = Path(output_dir) / ".ingest.lock"
+        self.guard_path = Path(output_dir) / ".ingest.lock.guard"
+        self._guard: int | None = None
+        self._token: str | None = None
 
     def _create(self) -> int:
         return os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
 
     def __enter__(self) -> "RunLock":
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        guard = _lock_guard(self.guard_path)
+        if guard is None:
+            raise RuntimeError(f"Another ingestion run appears to be active (a running process holds {self.guard_path}). "
+                               "Nothing was changed.")
+        try:
+            self._write_record()
+        except BaseException:
+            _unlock_guard(guard)
+            raise
+        self._guard = guard
+        return self
+
+    def _write_record(self) -> None:
         try:
             fd = self._create()
         except FileExistsError as exc:
             pid, host = _holder(self.path)
-            if pid is not None and host in (None, socket.gethostname()) and not process_is_running(pid):
-                aside = self.path.with_name(f".ingest.lock.stale-{uuid.uuid4().hex[:8]}")
-                try:
-                    os.replace(self.path, aside)             # atomic: only one contender takes the stale lock over
-                except FileNotFoundError:
-                    pass
-                else:
-                    log.warning("Took over the lock of a crashed run (pid %s is not running); old lock kept as %s",
-                                pid, aside.name)
-                try:
-                    fd = self._create()
-                except FileExistsError:
-                    raise RuntimeError(f"Another ingestion run took the lock first ({self.path}).") from None
-            else:
-                state = "is running" if pid is not None and host in (None, socket.gethostname()) else "cannot be checked"
+            local = pid is not None and host in (None, socket.gethostname())
+            state = process_state(pid) if local else "unknown"
+            if state != "absent":
                 raise RuntimeError(
                     f"Another ingestion run appears to be active (lock file {self.path}; holder pid={pid} on "
-                    f"{host or 'this computer'}, which {state}). If no run is active (for example after a crash on "
-                    "another computer), delete that file and retry."
+                    f"{host or 'this computer'}, which {'is running' if state == 'running' else 'cannot be checked'}). "
+                    "If no run is active (for example after a crash on another computer), delete that file and retry."
                 ) from exc
-        with os.fdopen(fd, "w") as handle:
-            handle.write(json.dumps({"pid": os.getpid(), "host": socket.gethostname()}))
-        return self
+            aside = self.path.with_name(f".ingest.lock.stale-{uuid.uuid4().hex[:8]}")
+            try:
+                os.replace(self.path, aside)
+            except FileNotFoundError:
+                pass
+            else:
+                log.warning("Took over the lock of a crashed run (pid %s is not running); old lock kept as %s",
+                            pid, aside.name)
+            fd = self._create()
+        token = uuid.uuid4().hex
+        try:
+            with os.fdopen(fd, "w") as handle:
+                handle.write(json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "token": token}))
+        except BaseException:
+            self.path.unlink(missing_ok=True)
+            raise
+        self._token = token
 
     def __exit__(self, *exc: object) -> None:
         try:
-            self.path.unlink()
-        except FileNotFoundError:
-            pass
+            try:
+                owner = json.loads(self.path.read_text(encoding="utf-8")).get("token")
+            except FileNotFoundError:
+                return
+            except (OSError, ValueError, AttributeError):
+                owner = None
+            if owner == self._token:
+                self.path.unlink(missing_ok=True)
+            else:
+                log.warning("The lock record %s no longer belongs to this run; left in place", self.path)
+        finally:
+            if self._guard is not None:
+                _unlock_guard(self._guard)
+                self._guard = None

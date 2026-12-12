@@ -125,7 +125,8 @@ def test_instantel_csv_scheme_comes_from_the_header_channels_not_the_ppv_keys(tm
 def test_instantel_csv_unreadable_ppv_value_is_distinguished_from_absent(tmp_path):
     ex = csv(tmp_path, drop=("VertPPV",), extra=[("VertPPV", "n/a")])
     assert "unreadable.ppv.Vert" in assertions(ex, "unreadable.") and not assertions(ex, "not_reported.")
-    assert ex.acquisition["components_observed"] == "Tran|Vert|Long"          # the key is present; the value is not readable
+    assert ex.acquisition["component_scheme"] == "Tran|Vert|Long"             # expected: unchanged
+    assert ex.acquisition["components_observed"] == "Tran|Long"               # observed means a readable value (as NOMIS)
     assert "Vert" not in {m.channel_native for m in ex.measurements if m.metric == "ppv"}
 
 
