@@ -12,7 +12,7 @@ from typing import Callable
 from ..classify import Classified
 from ..waveforms import ParsedCsv
 from . import (blast_report_pdf, docx_report, instantel_csv, instantel_pdf, native_asset, nomis_pdf, ooxml,
-               xlsx_report)
+               register_xlsx, xlsx_report)
 from .common import Extraction
 
 Result = tuple[Extraction, "ParsedCsv | None"]
@@ -33,6 +33,7 @@ EXTRACTORS: dict[str, tuple[str, Callable[[Path, Classified], Result]]] = {
     "nomis_event_report_pdf": (nomis_pdf.VERSION, lambda p, c: (nomis_pdf.extract(p, c.pages), None)),
     "blast_report_pdf": (blast_report_pdf.VERSION, lambda p, c: (blast_report_pdf.extract(p, c.pages), None)),
     "spreadsheet_xlsx": (xlsx_report.VERSION, lambda p, c: (xlsx_report.extract(p), None)),
+    register_xlsx.DOC_TYPE: (register_xlsx.VERSION, lambda p, c: (register_xlsx.extract(p), None)),
     "word_docx": (docx_report.VERSION, lambda p, c: (docx_report.extract(p), None)),
     "native_engineering_file": (native_asset.VERSION, _native),
 }

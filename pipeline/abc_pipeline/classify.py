@@ -77,7 +77,8 @@ def _classify_zip(path: Path) -> Classified:
     if any(n.lower().endswith(".kml") for n in names) and "xl/workbook.xml" not in names and "word/document.xml" not in names:
         return Classified("native_engineering_file", "kmz")
     if "xl/workbook.xml" in names:
-        return Classified("spreadsheet_xlsx")
+        from .extractors.register_xlsx import DOC_TYPE, is_register
+        return Classified(DOC_TYPE if is_register(path) else "spreadsheet_xlsx")
     if "word/document.xml" in names:
         return Classified("word_docx")
     return Classified("zip_other")

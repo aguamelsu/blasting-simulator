@@ -63,6 +63,8 @@ class Extraction:
     instrument_mention: dict[str, Any] | None = None   # an engineering report naming an instrument (serial text, model text)
     placeholders: list[dict[str, Any]] = field(default_factory=list)   # missing / placeholder geographic info
     assets: list[dict[str, Any]] = field(default_factory=list)         # embedded images / native files (metadata only)
+    # Milestone 6: the rows of a historical register (one dict per record row; empty for every other document type)
+    records: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)

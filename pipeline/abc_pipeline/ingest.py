@@ -16,7 +16,8 @@ from typing import Any
 
 from pathlib import Path
 
-from . import __version__, curate, derive, extract, flags, registry, store
+from . import __version__, curate, derive, extract, flags, historical, registry, store
+from . import schema_history as sh
 from .config import Config
 from .discovery import FileObservation, ScanResult, scan_raw_root
 from .filechecks import FileChecks
@@ -52,8 +53,9 @@ class Built:
 
 def check_scan_is_plausible(cfg: Config, prior: dict[str, Any] | None, scan: ScanResult) -> None:
     """Refuse to continue when the raw directory looks unsynchronised (nothing found, yet data were processed)."""
-    had_present = bool(prior) and any(p["path_status"] == "present" for p in prior["source_paths"])
-    if not scan.events and had_present and not cfg.allow_empty_root:
+    had_present = bool(prior) and any(p["path_status"] == "present" and p["event_id"] is not None
+                                      for p in prior["source_paths"])
+    if not scan.event_ids_on_disk and had_present and not cfg.allow_empty_root:
         raise IngestError(
             "The raw directory contains no event folders but processed records exist. "
             "Refusing to continue (possible unsynchronised OneDrive folder). "
@@ -104,9 +106,11 @@ def require_established_evidence(tables: dict[str, list[dict[str, Any]]], previo
 
 def build_dataset(cfg: Config, output_dir: Path, prior: dict[str, Any] | None, scan: ScanResult, run_id: str,
                   now: dt.datetime, force: frozenset[str] | set[str] = frozenset(),
-                  checks: FileChecks | None = None) -> Built:
+                  checks: FileChecks | None = None, schema_id: str | None = None) -> Built:
     """Scan -> registry merge -> extraction (cache-backed) -> derivation -> validation. Writes only content-addressed
-    waveform/asset files and extraction cache entries (all idempotent and written before any snapshot)."""
+    waveform/asset files and extraction cache entries (all idempotent and written before any snapshot).
+    ``schema_id``: the development schema the dataset is for (it can hold historical, event-less evidence); None =
+    production schema 3."""
     timings: dict[str, float] = {}
     checks = checks or FileChecks(output_dir)
     previous = {r["source_id"]: r for r in (prior or {}).get("source_registry", [])}
@@ -133,8 +137,12 @@ def build_dataset(cfg: Config, output_dir: Path, prior: dict[str, Any] | None, s
         tables, stats = registry.apply_scan(prior, scan, run_id, now)
     registry.apply_extraction(tables, scan, entries, failures, run_id)
     t = time.monotonic()
-    derived = derive.build(tables, entries, output_dir, run_id)
+    derived = derive.build(tables, entries, output_dir, run_id, with_history=schema_id is not None)
     tables.update({name: derived.tables[name] for name in derive.DERIVED_TABLES})
+    if schema_id is not None:     # predictions read from registers are rebuilt; other prediction inputs are kept
+        kept = [p for p in tables.get("predictions", [])
+                if not p["prediction_id"].startswith(historical.PREDICTION_PREFIX)]
+        tables["predictions"] = kept + derived.tables["predictions"]
     # curated event columns and association corroboration are recomputed from scratch each run
     for row in tables["events"]:
         for col in curate.CURATED_COLUMNS:
@@ -148,7 +156,13 @@ def build_dataset(cfg: Config, output_dir: Path, prior: dict[str, Any] | None, s
     timings["derivation"] = time.monotonic() - t
 
     t = time.monotonic()
-    errors = validate_dataset(tables)
+    if schema_id is None:
+        errors = validate_dataset(tables)
+    else:
+        defn = sh.definition(schema_id)
+        errors = [e for name, rows in tables.items() if name in defn.tables
+                  for e in sh.validate_rows(defn.tables[name], rows)]
+        errors += sh.validate_foreign_keys(defn, tables)
     for w in tables["waveform_registry"]:  # the registry must never point at missing/invalid files
         problem = checks.waveform(w["waveform_path"], w["content_fingerprint"], w["n_samples"])
         if problem:

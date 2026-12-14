@@ -103,11 +103,11 @@ class Res:
 
     def add(self, code: str, role: str, dim: str | None = None, level: str | None = None, state: str | None = None,
             detail: str = "", ids: Any = ()) -> None:
-        assert code in R.REASONS, code
+        assert code in R.REASONS_2, code                  # the er2 codes are a superset of the er1 codes
         k = (code, role, dim)
         row = self.reasons.setdefault(k, {"reason_code": code, "reason_role": role, "dimension": dim,
                                           "required_level": level, "actual_state": state,
-                                          "detail": detail or R.REASONS[code], "ids": set()})
+                                          "detail": detail or R.REASONS_2[code], "ids": set()})
         row["ids"] |= set(ids)
 
     def roles(self) -> set[str]:
@@ -128,6 +128,8 @@ class Res:
 
 
 class Evaluator:
+    rule_set = RULE_SET
+
     def __init__(self, data: dict[str, list[dict[str, Any]]], m4c: dict[str, list[dict[str, Any]]],
                  m4d: dict[str, list[dict[str, Any]]], evaluation: Any = None):
         self.states = evaluation.states if evaluation is not None else {}
@@ -166,6 +168,10 @@ class Evaluator:
             if row:
                 self.items_by_row[row].append(i)
         self.results: dict[tuple[str, str], Res] = {}
+
+    def qualify(self, res: Res) -> dict[str, Any]:
+        """Extra result columns of the rule set; er1 has none."""
+        return {}
 
     # ------------------------------------------------------------------ shared facts
     def row_of(self, lk: dict[str, Any] | None) -> str | None:
@@ -589,13 +595,15 @@ class Evaluator:
         self.event_gate(res, rid, lv("event"))
         self.deployment_gate(res, self.eff[rid], lv("deployment"))
         its = self.items_by_row.get(rid, [])
-        mx = [i for i in its if i["quantity_id"] == "max_component_ppv" and i["item_kind"] == "derived"]
+        mx, explained = self.primary_targets(res, its)
         comps = [i for i in its if i["quantity_id"] == "component_ppv"]
         psv = [i for i in its if i["quantity_id"] == "peak_vector_sum"]
         unspec = [i for i in its if i["quantity_id"] == "vibration_velocity_unspecified"]
         if psv:
             res.add("peak_vector_sum_not_used", "limitation", "quantity", lv("quantity"), "documented_source_assertion")
-        if not mx:
+        if not mx and explained:
+            pass                                                 # the target rule already said why
+        elif not mx:
             if comps:
                 res.add("component_set_incomplete_or_ambiguous", "missing_evidence", "quantity", lv("quantity"), "missing")
             if unspec:
@@ -623,12 +631,27 @@ class Evaluator:
             self.numerical_gate(res, [x for i in mx for x in self.closure(i)], lv("numerical"))
             if len(mx) > 1:
                 self.repeated(res, mx)
+            self.check_values(res, distinct)
             if len(distinct) > 1:      # a disposition of a discrepancy is not the selection of a numerical target
                 res.add("multiple_distinct_numerical_values", "conflicting_evidence", "measurement_validity_numerical",
                         lv("numerical"), "conflicting_evidence")
         res.dec = {"event": list(self.event_state(rid)), "unit": [list(self.unit_state(i)) for i in mx]}
         res.evid = self.primary_evidence(est + rest, mx)
         self.put(res)
+
+    def primary_targets(self, res: Res, its: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+        """er1: (targets, whether an empty list has already been explained)."""
+        # derived from a complete component set, or reported as such by an instrument (er1 'or reported as such');
+        # a transcription (item_kind assertion) is never a primary value
+        stated = [i for i in its if i["quantity_id"] == "max_component_ppv" and i["item_kind"] in ("derived", "measurement")]
+        # a maximum of particle-velocity magnitudes cannot be negative: such a number is preserved, never a target
+        mx = [i for i in stated if not (i["value_original_f64"] is not None and i["value_original_f64"] < 0)]
+        if mx and len(mx) < len(stated):
+            res.add("repeated_assertions_disagree", "conflicting_evidence", None, None, "conflicting_evidence")
+        return mx, False
+
+    def check_values(self, res: Res, distinct: list[str]) -> None:
+        """er1 asks nothing more of the canonical values."""
 
     def primary_evidence(self, rids: list[str], mx: list[dict[str, Any]]) -> dict[str, Any]:
         """Evidence the primary rule consumed: recordings, their items and components, comparisons and applicability."""
@@ -882,6 +905,13 @@ class Evaluator:
         out["negative"] = any(n < 0 for n in nums)
         return out
 
+    def origin_gate(self, res: Res, pr: dict[str, Any]) -> bool:
+        """False when the rule does not apply to a prediction of this origin."""
+        if pr["prediction_origin"] == "supplier_independent":
+            return True
+        res.add("internal_prediction_not_supplier_benchmark", "not_applicable")
+        return False
+
     def claim_states(self, claims: list[dict[str, Any]]) -> list[tuple[dict[str, Any], str, list[str]]]:
         return [(c, *self.human("prediction_pair", c["pairing_id"], "prediction_pairing")) for c in claims]
 
@@ -896,8 +926,7 @@ class Evaluator:
             prs = paired.get(pid, [])
             res.n_candidates = len(prs)
             res.evid = {"prediction": _pick(pr, PRED_EVID), "claims": [_pick(c, PAIR_EVID) for c in prs]}
-            if pr["prediction_origin"] != "supplier_independent":
-                res.add("internal_prediction_not_supplier_benchmark", "not_applicable")
+            if not self.origin_gate(res, pr):
                 self.put(res)
                 continue
             if pr["independence_status"] == "derived_from_measurement":
@@ -993,10 +1022,11 @@ class Evaluator:
                 self.put(res)
 
 
-def _row(rule: str, res: Res) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    rd = R.RULES[rule]
+def _row(rule: str, res: Res, rule_set: str = RULE_SET,
+         extra: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    rd = (R.RULES_2 if rule_set == R.RULE_SET_2 else R.RULES)[rule]
     status = res.status()
-    rid = "er1_" + canonical.sha256_hex(f"{RULE_SET}|{rule}|{res.kind}|{res.key}")[:32]
+    rid = f"{rule_set}_" + canonical.sha256_hex(f"{rule_set}|{rule}|{res.kind}|{res.key}")[:32]
     reasons = []
     for (code, role, dim), r in sorted(res.reasons.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or "")):
         reasons.append({"reason_id": "erz_" + canonical.sha256_hex(f"{rid}|{code}|{role}|{dim}")[:32],
@@ -1008,9 +1038,10 @@ def _row(rule: str, res: Res) -> tuple[dict[str, Any], list[dict[str, Any]]]:
            "status": status, "reason_codes_json": canonical.dumps(res.codes()),
            "physical_observation_key": res.obs_key, "n_candidates": res.n_candidates,
            "characteristics_json": canonical.dumps(res.chars), "identity_json": canonical.dumps(res.ident),
-           "decisions_json": canonical.dumps(res.dec), "rule_set": RULE_SET}
+           "decisions_json": canonical.dumps(res.dec), "rule_set": rule_set, **(extra or {})}
     row["inputs_sha256"] = canonical.sha256_hex(canonical.dumps(
-        {"rule": R.rule_sha256(rule), "target": [res.kind, res.key], "status": status, "chars": res.chars,
+        {**(extra or {}), "rule": R.rule_sha256(rule, rule_set), "target": [res.kind, res.key], "status": status,
+         "chars": res.chars,
          "identity": res.ident, "decisions": res.dec, "evidence": res.evid, "reasons": [[r["reason_code"], r["reason_role"], r["dimension"],
                                                                     r["actual_state"], r["decision_ids_json"]]
                                                                    for r in reasons]}))
@@ -1018,8 +1049,17 @@ def _row(rule: str, res: Res) -> tuple[dict[str, Any], list[dict[str, Any]]]:
 
 
 def build(data: dict[str, list[dict[str, Any]]], m4c: dict[str, list[dict[str, Any]]],
-          m4d: dict[str, list[dict[str, Any]]], evaluation: Any = None) -> dict[str, list[dict[str, Any]]]:
-    ev = Evaluator(data, m4c, m4d, evaluation)
+          m4d: dict[str, list[dict[str, Any]]], evaluation: Any = None, rule_set: str = RULE_SET,
+          decision_evidence: list[dict[str, Any]] = ()) -> dict[str, list[dict[str, Any]]]:
+    """``rule_set`` is the one of the development schema being written or verified (``decision_evidence`` feeds er2's
+    currency of the evidence that decisions cite)."""
+    if rule_set == R.RULE_SET_2:
+        from .er2 import Evaluator2
+        ev: Evaluator = Evaluator2(data, m4c, m4d, evaluation, decision_evidence)
+    elif rule_set == RULE_SET:
+        ev = Evaluator(data, m4c, m4d, evaluation)
+    else:
+        raise ValueError(f"eligibility rule set {rule_set!r} is not implemented")
     ev.sources_rules()
     ev.item_rules()
     ev.recording_rules()
@@ -1028,9 +1068,9 @@ def build(data: dict[str, list[dict[str, Any]]], m4c: dict[str, list[dict[str, A
     ev.benchmark_rules()
     results, reasons = [], []
     for (rule, _key), res in sorted(ev.results.items()):
-        row, rs = _row(rule, res)
+        row, rs = _row(rule, res, ev.rule_set, ev.qualify(res))
         results.append(row)
         reasons += rs
-    return {"eligibility_rule_sets": R.rule_rows(),
+    return {"eligibility_rule_sets": R.rule_rows(ev.rule_set),
             "eligibility_results": sorted(results, key=lambda r: r["result_id"]),
             "eligibility_reasons": sorted(reasons, key=lambda r: r["reason_id"])}

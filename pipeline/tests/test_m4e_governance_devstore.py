@@ -549,14 +549,14 @@ def publish(gov, tmp_path, d, run="r1", **kw):
 
 def test_snapshot_reproduces_results_and_detects_tampering(gov, tmp_path):
     b, dep, rid, _ = verified(gov)
-    dev, res = publish(gov, tmp_path, b.d)
+    dev, res = publish(gov, tmp_path, b.d, schema_id=M4E)          # rule set er1, as M4E wrote and verifies it
     info = devstore.validate_snapshot(devstore.snapshot_path(dev, res.snapshot_id), res.snapshot_id)
     tables = info["tables"]
     t = run_with(gov, b.d)
     for name in ("eligibility_rule_sets", "eligibility_results", "eligibility_reasons"):
         assert tables[name] == t[name]
     assert tables["predictions"] == [] and tables["prediction_pairings"] == []
-    again = devstore.publish(dev, b.d, gov.read_state(), "r2")
+    again = devstore.publish(dev, b.d, gov.read_state(), "r2", schema_id=M4E)
     assert again.snapshot_id == res.snapshot_id and not again.changed                 # deterministic
     base = devstore.snapshot_path(dev, res.snapshot_id)
     orig = pq.read_table(base / "eligibility_results.parquet").to_pylist()

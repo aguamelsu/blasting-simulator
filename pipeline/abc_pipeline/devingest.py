@@ -33,7 +33,7 @@ from typing import Any
 
 from . import __version__, devstore, extract, fsretry, schema_history as sh, store, syncplan, waveforms
 from .config import Config
-from .discovery import scan_raw_root
+from .discovery import ScanResult, scan_raw_root
 from .eligibility.tables import INPUT_TABLE_NAMES as M4E_INPUT
 from .equivalence import table_changes
 from .filechecks import FileChecks, snapshot_references
@@ -172,6 +172,33 @@ def _governance(cfg: Config, injected: GovernanceStore | None) -> GovernanceStor
     return gov
 
 
+def require_register_dir(cfg: Config, prior: dict[str, Any] | None) -> None:
+    """Historical evidence is never silently treated as vanished because its directory is not configured or not
+    reachable."""
+    if cfg.register_dir is not None and cfg.register_dir.is_dir():
+        return
+    published = bool(prior) and any(p["event_id"] is None and p["path_status"] == "present"
+                                    for p in prior["source_paths"])
+    if cfg.register_dir is not None:
+        raise IngestError(f"The historical register directory is not available: {cfg.register_dir}. Nothing was "
+                          "changed.")
+    if published:
+        raise IngestError("This database holds historical register sources but register_dir is not configured "
+                          "(--register-dir / ABC_PIPELINE_REGISTER_DIR). Nothing was changed.")
+
+
+def check_register_scan_is_plausible(cfg: Config, prior: dict[str, Any] | None, scan: ScanResult) -> None:
+    """The register counterpart of the empty-raw-root safeguard: a directory that suddenly holds nothing (wrong or
+    unsynchronised folder) does not mark every historical source as missing."""
+    had_present = bool(prior) and any(p["event_id"] is None and p["path_status"] == "present"
+                                      for p in prior["source_paths"])
+    found = any(f.status != "ignored" for e in scan.events if e.event_id is None for f in e.files)
+    if had_present and not found and not cfg.allow_empty_root:
+        raise IngestError("The historical register directory holds no files but processed historical sources exist. "
+                          "Nothing was changed (possible wrong or unsynchronised folder). If the files were really "
+                          "removed, rerun with --allow-empty-root.")
+
+
 def _stale(tables: dict[str, list[dict[str, Any]]] | None) -> dict[str, dict[str, Any]]:
     return {e["entry_id"]: e for e in (tables or {}).get("decision_effects", []) if e["effective_status"] == "stale"}
 
@@ -244,9 +271,11 @@ def _body(cfg: Config, dev_dir: Path, rep: IngestReport, dry: bool, selection: s
     prior, full, _pointer = load_dev_state(dev_dir) if marker_ok else (None, None, None)
 
     t = time.monotonic()
-    scan = scan_raw_root(cfg, now.timestamp())
+    require_register_dir(cfg, prior)
+    scan = scan_raw_root(cfg, now.timestamp(), include_registers=True)
     rep.timings["discovery"] = time.monotonic() - t
     check_scan_is_plausible(cfg, prior, scan)
+    check_register_scan_is_plausible(cfg, prior, scan)
     t = time.monotonic()
     checks = FileChecks(dev_dir)                       # each stored file is verified once per run
     plan = syncplan.build_plan(prior, scan, dev_dir, selection, checks)
@@ -270,7 +299,7 @@ def _body(cfg: Config, dev_dir: Path, rep: IngestReport, dry: bool, selection: s
     run_id = rep.run_id
     fsretry.COUNTERS.reset()
     waveforms.COUNTERS.update(written=0, reused=0)
-    built = build_dataset(cfg, dev_dir, prior, scan, run_id, now, plan.forced, checks)
+    built = build_dataset(cfg, dev_dir, prior, scan, run_id, now, plan.forced, checks, devstore.DEV_SCHEMA_ID)
     rep.timings.update({k: v for k, v in built.timings.items() if k != "registry_merge"})
     ex = dict(built.extraction)
     ex["parse_failures"] = len(built.failures)

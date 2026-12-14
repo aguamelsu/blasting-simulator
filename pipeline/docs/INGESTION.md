@@ -15,6 +15,17 @@ store (schema 3, `pipeline/data`) keeps its existing `ingest` behaviour and is n
 `dev_dir = "..."` in `pipeline.toml` (relative paths are relative to the file). Nothing is hardcoded; the directories
 must not nest inside each other. Without a `dev_dir`, `ingest` is the unchanged production command.
 
+### Historical sources (M6)
+
+`register_dir` (`--register-dir`, `ABC_PIPELINE_REGISTER_DIR`, or `register_dir` in `pipeline.toml`) holds registers and
+documents that belong to **no event**. It is optional, read-only, separate from the raw, output and database
+directories, and read by development ingestion only; production `ingest` refuses the option. Its occurrences are
+recorded as `@register/<path>` with no `event_id`. A register (recognised by content: a worksheet with bank, date and
+vibration headers) is read into `historical_measurements`, `predictions` and source-level assertions; it creates no
+event, deployment, recording, instrument or pairing. Ingestion refuses to run when a database holds historical sources
+and the directory is not configured, not reachable, or holds no file (`--allow-empty-root` states that the files really
+were removed). Details: `M6_OPERATOR_GUIDE.md`.
+
 ## Commands
 
 ```
@@ -23,6 +34,7 @@ python -m abc_pipeline ingest  --dev-dir DIR                       # incremental
 python -m abc_pipeline ingest  --dev-dir DIR --reprocess SELECTOR  # controlled reprocessing (repeatable)
 python -m abc_pipeline status  --dev-dir DIR                       # state of the database (no raw scan)
 python -m abc_pipeline verify  --dev-dir DIR [--all-snapshots] [--structure-only]
+python -m abc_pipeline assess  --dev-dir DIR --out OUTDIR          # M6 population assessment (real data: keep private)
 ```
 
 `SELECTOR` is `source:<sha256 prefix, at least 8 hex>`, `doc-type:<document type>` or `all`. A selector that matches
@@ -131,7 +143,8 @@ together with `snapshots/` when copying or backing up a database.
 
 Assertions and measurements from modified, removed or superseded documents stay in the dataset. **They must not be read as
 current, independent research observations.** Check `source_paths.path_status` (`present`, `missing`, `superseded`)
-before using a row; the research treatment of superseded evidence is decided in M6/M7.
+before using a row. Rule set `er2` records `evidence_currency` and `current_research_status` beside the historical
+`status` (`ELIGIBILITY.md` section 12); excluding, retiring or ranking superseded evidence remains an M7 decision.
 
 ## Failure and recovery
 
@@ -195,5 +208,6 @@ such as `deployments` still combine the retained earlier content of the event.
 * Rule-set versions (cm3, id2, er1, fp4) are unchanged. cm3 stays conservative: a NOMIS report whose PPV row prints
   `N/A` makes the values of that report `undocumented` rather than assuming a mapping (the channel labels are correct and
   preserved).
-* No production reprocessing or migration, no historical-workbook integration (M6/M7), no real governance initialisation.
+* No production reprocessing or migration and no real governance initialisation. Historical registers are integrated in
+  development databases only (M6).
 * Governance must already be initialised; `ingest --dev-dir` refuses to run otherwise.

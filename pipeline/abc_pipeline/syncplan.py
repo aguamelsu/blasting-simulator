@@ -168,7 +168,7 @@ def build_plan(prior: dict[str, list[dict[str, Any]]] | None, scan: ScanResult, 
 
     # ---- observed files ----------------------------------------------------------------------------------------
     observed: list[tuple[str, str, str]] = []          # (event, path, sid) in deterministic order
-    for ev in sorted(scan.events, key=lambda e: e.event_id):
+    for ev in sorted(scan.events, key=lambda e: e.event_id or ""):
         if ev.status == "awaiting_ready":
             plan.events_awaiting_ready += 1
         elif ev.status == "id_collision":

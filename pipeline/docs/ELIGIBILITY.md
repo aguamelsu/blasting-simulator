@@ -444,3 +444,40 @@ requirements; applicable timestamp verification; source provenance and independe
 organisational approval); open review flags affecting used variables; full snapshot integrity verification before validated
 dataset access; final scientific approval of the operational rule definitions. Historical workbook integration and direct
 historical PPV qualification remain part of M6. The descriptive scope remains vibration velocity; no document completeness score exists.
+
+## 11. M6: historical evidence under `er1` (`4.dev-m6.1` snapshots)
+
+The `er1` definition (rules, reason codes and hash) is unchanged. The evaluator applies it to the evidence M6 adds:
+
+* **Directly reported maximum.** A maximum component PPV stated by an instrument is a primary target, as the rule already
+  says ("or reported as such"). It needs the same human verifications and no waveform or component set. No current
+  extractor produces this metric from a real document, so the path is proven with synthetic evidence only.
+* **Negative number.** A maximum component PPV cannot be negative: such a value is preserved but is never a target
+  (`no_empirical_vibration_measurement` when it is the only one; `repeated_assertions_disagree` beside another value of
+  the same recording). The documentary populations still list it as an assertion. This reading needs approval with
+  `er1`.
+* **Register transcriptions** enter the `pop.*` populations and the documentary descriptive rule. They name no
+  deployment or recording, so they never produce a primary, distance or benchmarking observation.
+* **Currency.** No rule looks at whether a source is current, retained or superseded. The population assessment reports
+  them apart; an exclusion or ranking rule would be a new scientific policy (M7).
+
+## 12. Rule set `er2` (M6 R2, `4.dev-m6.2`; implementation approved, not approved for operational use)
+
+`er1` is unchanged and still evaluates its own snapshots. `er2` (`development_unapproved`) is `er1` plus:
+
+* **Primary target.** Finite and non-negative stated and canonical values, for the target and every item it was computed
+  from; an instrument-reported value or a derivation by rule; exactly one canonical value. Invalid values are never
+  dropped or repaired. Reasons `target_value_invalid`, `component_value_invalid`, `competing_target_invalid`,
+  `target_not_qualified`, `no_canonical_target`.
+* **Prediction origin.** `unidentified` is `unresolved` (`prediction_origin_unidentified`), never a benchmark.
+* **Currency.** `status` is the historical qualification. `evidence_currency` (`current`, `superseded`,
+  `retained_missing`, `mixed`, `unresolved`) covers the selected and the supporting sources;
+  `current_research_status` turns `eligible` into `unresolved` unless it is `current`. Nothing is invalidated, retired or
+  ranked.
+
+**Mandatory before M7 operational acceptance.** Negative and non-finite values are still `eligible` in the descriptive
+vibration rules and `pop.numerical_measurements`. They must stay preserved as evidence but must not enter validated
+physical vibration statistics, and validated descriptive access must not rely only on these flags (`M6_STATUS.md`
+section 7).
+
+Details and limitations: `M6_R2_CORRECTIONS.md`.

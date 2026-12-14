@@ -53,7 +53,8 @@ def detect(tables: Dataset, scan: ScanResult | None = None) -> list[Detection]:
                           "Event folder contains no registered documents."))
 
     for p in paths:
-        if p["path_status"] == "missing" and events[p["event_id"]]["raw_folder_status"] == "present":
+        if p["path_status"] == "missing" and (p["event_id"] is None
+                                              or events[p["event_id"]]["raw_folder_status"] == "present"):
             out.append(_d(p["event_id"], "warning", "SOURCE_PATH_MISSING", p["relative_path"],
                           f"Previously registered file is no longer present: {p['relative_path']} "
                           "(record preserved; may have been renamed or moved)."))
@@ -65,7 +66,8 @@ def detect(tables: Dataset, scan: ScanResult | None = None) -> list[Detection]:
 
     for (event_id, sid), rels in present_by_source_event.items():
         if len(rels) > 1:
-            out.append(_d(event_id, "info", "DUPLICATE_SOURCE_WITHIN_EVENT", sid,
+            code = "DUPLICATE_SOURCE_WITHIN_EVENT" if event_id is not None else "DUPLICATE_HISTORICAL_SOURCE"
+            out.append(_d(event_id, "info", code, sid,
                           "Identical file content present at several paths: " + "; ".join(sorted(rels))))
 
     events_by_source: dict[str, set[str]] = defaultdict(set)

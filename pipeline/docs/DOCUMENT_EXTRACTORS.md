@@ -59,6 +59,31 @@ Comparison (cm3), identity (id2) and eligibility (er1) are unchanged and read th
 component set never yields a maximum and blocks the eligibility that needs a complete set. Reprocessing of earlier
 extractions is controlled by `docs/INGESTION.md`.
 
+## Historical vibration register (M6, `register_xlsx-2`)
+
+A workbook with a worksheet headed by bank, date and vibration columns is `historical_register_xlsx`, whatever its name.
+It is read cell by cell from the register directory:
+
+* unit: only the one stated in the value's own column header; a header without one leaves the unit unconfirmed;
+* quantity: never more specific than the header ("VIBRACION" or "PPV" is a vibration velocity of undocumented
+  definition; maximum component and vector sum only when the header says so);
+* cell status: numeric, zero placeholder, negative, qualified (`>100`), marker, malformed, formula error, formula
+  without cached value, missing. Only numeric cells become measurement assertions; all are preserved as written;
+* formulas keep the expression and the cached value and are never recalculated;
+* worksheets: `record_sheet`, `derived_compilation` or `not_a_record_sheet`; rows below a header are records or
+  exclusions with a reason (`summary_row`, `formula_residue`, `no_observation_content`);
+* a compilation (mostly rows of at least two other sheets): a row that a year sheet carries completely is counted as
+  redundant; any other row is kept whole as `register.unresolved_compilation_row`, without unit or numeric value;
+* repeated columns of one type are all kept; repeated measured columns give `register.unresolved_*_column` assertions
+  and no vibration value; unrecognised headers are reported;
+* malformed dates are preserved, not repaired; a date outside the year in the sheet name is flagged;
+* every numeric cell of a prediction column yields `predictions` (provider only when the header names one), never
+  measurements.
+
+A register row is a documentary transcription: no event, deployment, recording, instrument or pairing is created from it.
+A register found in an event folder is flagged `HISTORICAL_REGISTER_IN_EVENT_FOLDER` and no value of it is attributed
+to that event (in production ingestion it is classified as a register and not derived).
+
 ## Full-header Instantel CSV
 
 Both CSV variants are supported. The full-header extractor has been validated **on synthetic data only**;

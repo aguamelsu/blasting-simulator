@@ -106,12 +106,13 @@ def apply_scan(prior: Dataset | None, scan: ScanResult, run_id: str, now: dt.dat
         if ev.status == "id_collision":
             # Ambiguous folder name: never merge. No event row is touched; flags.py reports it.
             continue
-        row = events.get(ev.event_id)
-        if row is None:
-            row = events[ev.event_id] = _new_event(ev.event_id, ev.ready_marker_present, run_id)
-            stats.events_new += 1
-        row["raw_folder_status"] = "present"
-        row["ready_marker_present"] = ev.ready_marker_present
+        if ev.event_id is not None:                  # historical sources belong to no event
+            row = events.get(ev.event_id)
+            if row is None:
+                row = events[ev.event_id] = _new_event(ev.event_id, ev.ready_marker_present, run_id)
+                stats.events_new += 1
+            row["raw_folder_status"] = "present"
+            row["ready_marker_present"] = ev.ready_marker_present
         if ev.status == "awaiting_ready":
             stats.events_awaiting_ready += 1
             current_failures[(ev.event_id, ev.folder_name, "discovery")] = (
@@ -155,7 +156,7 @@ def apply_scan(prior: Dataset | None, scan: ScanResult, run_id: str, now: dt.dat
                 else:
                     paths[key]["path_status"] = "present"
                 akey = (ev.event_id, sid)
-                if akey not in assocs:
+                if ev.event_id is not None and akey not in assocs:
                     assocs[akey] = {
                         "event_id": ev.event_id, "source_id": sid,
                         "association_basis": "user_assigned_folder",

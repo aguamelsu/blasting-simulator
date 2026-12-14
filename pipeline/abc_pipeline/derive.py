@@ -29,8 +29,9 @@ from typing import Any
 
 import numpy as np
 
-from . import curate, reconcile, units, waveforms
+from . import curate, historical, reconcile, units, waveforms
 from .extract import Entry
+from .extractors.register_xlsx import DOC_TYPE as REGISTER
 from .flags import Detection, _d
 from .schemas import empty_dataset
 
@@ -40,7 +41,7 @@ ACQ_FIELDS = ("sample_rate_hz", "pretrigger_s", "record_time_s", "trigger_source
 SEQUENCE_CONVENTION = "pretrigger_plus_record_time"   # Instantel: n = rate * (pretrigger + record time)
 DERIVED_TABLES = ("instruments", "deployments", "deployment_measurements", "measurement_reconciliation",
                   "waveform_registry", "field_assertions", "event_geometry", "engineering_assets",
-                  "engineering_asset_occurrences")
+                  "engineering_asset_occurrences", "historical_measurements")
 
 
 @dataclass
@@ -63,6 +64,21 @@ def _aid(entity_type: str, entity_id: str, field_name: str, source_id: str, loca
 
 def _fmt(value: float, original_text: str | None, factor_is_identity: bool) -> str:
     return original_text if (factor_is_identity and original_text is not None) else repr(value)
+
+
+def _normalised(a: Any) -> tuple[str | None, str | None]:
+    """(normalised value, standard unit) of an assertion: converted only when its unit is documented."""
+    norm, ustd = a.value_normalized, a.unit_standard
+    if a.unit_original and a.value_normalized is not None:
+        try:
+            v = float(a.value_normalized)
+            std, ustd2, _note = units.standardize(v, a.unit_original)
+            if ustd2 is not None:
+                ident = abs((std or 0) - v) < 1e-15
+                norm, ustd = _fmt(std, a.value_normalized, ident), ustd2
+        except ValueError:
+            pass
+    return norm, ustd
 
 
 def _name_compatible(column: str, reported: str) -> bool:
@@ -123,7 +139,8 @@ def _partition(members: list[tuple[str, Entry]]) -> list[dict[str, Any]]:
     return classes
 
 def build(tables: dict[str, list[dict[str, Any]]], entries: dict[str, Entry], output_dir: Path,
-          run_id: str) -> Derived:
+          run_id: str, with_history: bool = False) -> Derived:
+    """``with_history``: also derive the sources that belong to no event (development schema 4.dev-m6.1 only)."""
     out = empty_dataset()
     det: list[Detection] = []
     prior_run = {a["assertion_id"]: a["extracted_run_id"] for a in tables.get("field_assertions", [])}
@@ -151,6 +168,12 @@ def build(tables: dict[str, list[dict[str, Any]]], entries: dict[str, Entry], ou
     for event_id in sorted(assoc):
         items = sorted(((sid, entries[sid]) for sid in set(assoc[event_id]) if sid in entries),
                        key=lambda it: (PRECEDENCE.get(it[1].doc_type, 9), it[0]))
+        for sid, e in items:
+            if e.doc_type == REGISTER:
+                det.append(_d(event_id, "warning", "HISTORICAL_REGISTER_IN_EVENT_FOLDER", sid,
+                              "A multi-event register was found in an event folder. None of its values is attributed "
+                              "to this event; place it in the historical register directory."))
+        items = [(sid, e) for sid, e in items if e.doc_type != REGISTER]
         # ---- document-level flags ------------------------------------------------
         for sid, e in items:
             if e.extraction is None:
@@ -636,7 +659,7 @@ def build(tables: dict[str, list[dict[str, Any]]], entries: dict[str, Entry], ou
     for event_id in sorted(assoc):
         for sid in sorted(set(assoc[event_id])):
             e = entries.get(sid)
-            if not e or not e.extraction:
+            if not e or not e.extraction or e.doc_type == REGISTER:
                 continue
             ex = e.extraction
             iid = f"{ex.instrument['vendor']}:{ex.instrument['serial']}" if ex.instrument else None
@@ -667,22 +690,45 @@ def build(tables: dict[str, list[dict[str, Any]]], entries: dict[str, Entry], ou
                     "extracted_run_id": prior_run.get(aid, run_id)}
 
             for a in ex.assertions:
-                norm, ustd = a.value_normalized, a.unit_standard
-                if a.unit_original and a.value_normalized is not None:
-                    try:
-                        v = float(a.value_normalized)
-                        std, ustd2, note = units.standardize(v, a.unit_original)
-                        if ustd2 is not None:
-                            ident = abs((std or 0) - v) < 1e-15
-                            norm, ustd = _fmt(std, a.value_normalized, ident), ustd2
-                    except ValueError:
-                        pass
+                norm, ustd = _normalised(a)
                 put(a.scope, a.field_name, a.value_original, norm, a.unit_original, ustd, a.locator)
             for m in ex.measurements:
                 std, ustd, note = units.standardize(m.value, m.unit)
                 put("deployment", f"reported.{m.metric}.{m.channel_native}", f"{m.value:.{m.decimals}f} {m.unit}",
                     None if std is None else (f"{m.value:.{m.decimals}f}" if abs(std - m.value) < 1e-15 else repr(std)),
                     m.unit, ustd, m.locator)
+
+    # ---- historical sources: registers and documents that belong to no event (M6) --------------------------------
+    register_rows: list[dict] = []
+    predictions: list[dict] = []
+    if with_history:
+        associated = {a["source_id"] for a in tables["source_event_associations"]}
+        eventless = {p["source_id"] for p in tables["source_paths"] if p["event_id"] is None} - associated
+        eventless |= {sid for sid, e in entries.items() if e.doc_type == REGISTER}
+        for sid in sorted(eventless & set(entries)):
+            e = entries[sid]
+            ex = e.extraction
+            if ex is None:
+                det.append(_d(None, "info", "DOCUMENT_NOT_EXTRACTED", sid,
+                              f"Historical source of type '{e.doc_type}' is registered only: no extractor reads it."))
+                continue
+            if ex.warnings:
+                det.append(_d(None, "info", "EXTRACTION_INCOMPLETE", sid, f"{e.doc_type}: " + "; ".join(ex.warnings)))
+            if ex.measurements or ex.waveform:
+                det.append(_d(None, "warning", "HISTORICAL_SOURCE_MEASUREMENTS_NOT_DERIVED", sid,
+                              f"{e.doc_type}: instrument values of a source that belongs to no event are not derived; "
+                              "place the document in its event folder."))
+            for a in ex.assertions:
+                norm, ustd = _normalised(a)
+                aid = _aid("source", sid, a.field_name, sid, a.locator)
+                assertions.setdefault(aid, {
+                    "assertion_id": aid, "event_id": None, "entity_type": "source", "entity_id": sid,
+                    "field_name": a.field_name, "value_original": a.value_original, "value_normalized": norm,
+                    "unit_original": a.unit_original, "unit_standard": ustd, "source_id": sid, "locator": a.locator,
+                    "parser_version": ex.extractor, "extracted_run_id": prior_run.get(aid, run_id)})
+            rows, preds = historical.register_rows(sid, ex)
+            register_rows += rows
+            predictions += preds
 
     out["instruments"] = sorted(instruments.values(), key=lambda r: r["instrument_id"])
     out["deployments"] = list(deployments.values())
@@ -691,6 +737,8 @@ def build(tables: dict[str, list[dict[str, Any]]], entries: dict[str, Entry], ou
     out["waveform_registry"] = [{k: v for k, v in w.items() if not k.startswith("_")} for w in waveform_rows.values()]
     out["field_assertions"] = list(assertions.values())
     out["event_geometry"] = geometry
+    out["historical_measurements"] = register_rows
+    out["predictions"] = predictions
     out["engineering_asset_occurrences"] = list(occurrences.values())
     out["engineering_assets"] = [
         {"asset_id": sha, "asset_kind": a["asset_kind"], "media_type": a["media_type"], "size_bytes": a["size_bytes"],

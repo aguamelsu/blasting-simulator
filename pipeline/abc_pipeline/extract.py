@@ -70,12 +70,14 @@ SETTINGS: dict[str, str] = {
 # Conventions of a single document type: a change outdates the entries of that type and no others.
 TYPE_SETTINGS: dict[str, dict[str, str]] = {
     "instantel_csv_full_header": {"instantel_components_observed": "readable_ppv"},   # M5 R2; R1 listed every PPV key
+    # M6: a workbook with a record table is a historical register; an earlier "spreadsheet" reading of it is obsolete
+    "spreadsheet_xlsx": {"register_workbooks": "classified_separately"},
 }
 # Third-party libraries whose behaviour determines the text / cells an extractor sees.
 _PDF = ("pdfplumber", "pdfminer.six")
 DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "instantel_event_report_pdf": _PDF, "nomis_event_report_pdf": _PDF, "blast_report_pdf": _PDF,
-    "pdf_other": _PDF, "spreadsheet_xlsx": ("openpyxl",),
+    "pdf_other": _PDF, "spreadsheet_xlsx": ("openpyxl",), "historical_register_xlsx": ("openpyxl",),
     "instantel_csv_full_header": ("numpy", "pyarrow"), "instantel_csv_stripped": ("numpy", "pyarrow"),
 }
 

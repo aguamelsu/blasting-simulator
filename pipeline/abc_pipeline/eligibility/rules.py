@@ -309,31 +309,72 @@ def level(rule_id: str, dimension: str) -> str:
     return RULES[rule_id]["levels"].get(dimension, "-")
 
 
-def definition() -> dict[str, Any]:
-    return {"rule_set": RULE_SET, "approval_status": APPROVAL, "reason_codes": dict(sorted(REASONS.items())),
-            "rules": {k: RULES[k] for k in RULES},
+def definition(rule_set: str = RULE_SET) -> dict[str, Any]:
+    reasons, rules = _tables(rule_set)
+    extra = {"current_research_rule": CURRENT_RESEARCH_RULE} if rule_set == RULE_SET_2 else {}
+    return {**extra, "rule_set": rule_set, "approval_status": APPROVAL, "reason_codes": dict(sorted(reasons.items())),
+            "rules": {k: rules[k] for k in rules},
             "status_rule": "exclusion reasons -> ineligible; missing or conflicting evidence -> unresolved; a "
                            "not_applicable reason -> not_applicable; otherwise eligible; limitations never change it",
             "never": ["a universal eligible flag", "pooling, averaging or selecting among repeated recordings",
                       "numerical similarity as evidence of identity or pairing", "a manual override of a rule"]}
 
 
-def rule_sha256(rule_id: str) -> str:
-    return canonical.sha256_hex(canonical.dumps(RULES[rule_id]))
+# ----------------------------------------------------------------------------------------------------------------
+# er2 = er1 with the corrections of the independent M6 review. er1 above is frozen: snapshots written under it are
+# re-evaluated with it.
+RULE_SET_2 = "er2"
+
+REASONS_2: dict[str, str] = {**REASONS, **{
+    "target_value_invalid": "the stated maximum component PPV, or a component it was computed from, is negative or not a finite number",
+    "component_value_invalid": "a component PPV of the recording is negative or not a finite number; none is dropped to obtain a maximum",
+    "competing_target_invalid": "a valid maximum is contradicted by an invalid value of the same recording; neither is discarded",
+    "target_not_qualified": "a value labelled maximum component PPV is neither an instrument-reported value nor a derivation by rule",
+    "no_canonical_target": "no canonical numerical value of the maximum component PPV exists",
+    "prediction_origin_unidentified": "the document does not say who made the prediction",
+    "evidence_superseded": "the content holding the evidence has been replaced at every path that held it",
+    "evidence_retained_missing": "the files holding the evidence are no longer present",
+    "evidence_mixed_currency": "current and replaced or removed evidence support this result together",
+    "evidence_currency_unresolved": "no occurrence record establishes whether the evidence is current",
+}}
+
+RULES_2: dict[str, dict[str, Any]] = dict(RULES)
+_primary = RULES["primary_event_receiver_ppv"]
+RULES_2["primary_event_receiver_ppv"] = {**_primary, "requires": _primary["requires"] + [
+    "every candidate target is an instrument-reported value or a derivation by rule, finite and non-negative, and so is "
+    "every contributing component: no invalid value is dropped, repaired or replaced",
+    "exactly one canonical numerical value exists (an empty set never qualifies)"]}
+_bench = RULES["supplier_benchmarking"]
+RULES_2["supplier_benchmarking"] = {**_bench, "requires": _bench["requires"] + [
+    "a prediction of unidentified origin is preserved and unresolved, never a supplier benchmark"]}
+
+CURRENT_RESEARCH_RULE = (
+    "status is the historical scientific qualification; current_research_status equals it only while every source of the "
+    "selected evidence and of its supporting evidence is present, and is otherwise unresolved where status is eligible. "
+    "Nothing is invalidated, retired, ranked or selected because a file was replaced or removed")
 
 
-def rules_sha256() -> str:
-    return canonical.sha256_hex(canonical.dumps(definition()))
+def _tables(rule_set: str) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    return (REASONS_2, RULES_2) if rule_set == RULE_SET_2 else (REASONS, RULES)
 
 
-def rule_rows() -> list[dict[str, Any]]:
-    rows = [{"rule_id": RULE_SET, "rule_set": RULE_SET, "rule_kind": "rule_set", "purpose": None, "profile": None,
-             "grain": None, "approval_status": APPROVAL, "definition_json": canonical.dumps(definition()),
-             "definition_sha256": rules_sha256(),
-             "description": "Eligibility rule set er1: development definitions awaiting scientific approval."}]
-    for k, r in RULES.items():
-        rows.append({"rule_id": k, "rule_set": RULE_SET, "rule_kind": r["rule_kind"], "purpose": r["purpose"],
+def rule_sha256(rule_id: str, rule_set: str = RULE_SET) -> str:
+    return canonical.sha256_hex(canonical.dumps(_tables(rule_set)[1][rule_id]))
+
+
+def rules_sha256(rule_set: str = RULE_SET) -> str:
+    return canonical.sha256_hex(canonical.dumps(definition(rule_set)))
+
+
+def rule_rows(rule_set: str = RULE_SET) -> list[dict[str, Any]]:
+    rules = _tables(rule_set)[1]
+    rows = [{"rule_id": rule_set, "rule_set": rule_set, "rule_kind": "rule_set", "purpose": None, "profile": None,
+             "grain": None, "approval_status": APPROVAL, "definition_json": canonical.dumps(definition(rule_set)),
+             "definition_sha256": rules_sha256(rule_set),
+             "description": f"Eligibility rule set {rule_set}: development definitions awaiting scientific approval."}]
+    for k, r in rules.items():
+        rows.append({"rule_id": k, "rule_set": rule_set, "rule_kind": r["rule_kind"], "purpose": r["purpose"],
                      "profile": r["profile"], "grain": r["grain"], "approval_status": APPROVAL,
-                     "definition_json": canonical.dumps(r), "definition_sha256": rule_sha256(k),
+                     "definition_json": canonical.dumps(r), "definition_sha256": rule_sha256(k, rule_set),
                      "description": r["intent"]})
     return sorted(rows, key=lambda r: r["rule_id"])

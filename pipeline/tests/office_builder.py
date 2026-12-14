@@ -52,8 +52,12 @@ def xlsx(sheets: list[dict], with_core: bool = True) -> bytes:
         rows: dict[int, list[str]] = {}
         for ref, val in sh.get("cells", {}).items():
             col = "".join(c for c in ref if c.isalpha()); row = int("".join(c for c in ref if c.isdigit()))
-            cell = (f'<c r="{ref}"><v>{val}</v></c>' if isinstance(val, (int, float))
-                    else f'<c r="{ref}" t="inlineStr"><is><t>{escape(val)}</t></is></c>')
+            if isinstance(val, tuple):                       # (formula without '=', cached value or None)
+                formula, cached = val
+                cell = f'<c r="{ref}"><f>{escape(formula)}</f>' + ("" if cached is None else f"<v>{cached}</v>") + "</c>"
+            else:
+                cell = (f'<c r="{ref}"><v>{val}</v></c>' if isinstance(val, (int, float))
+                        else f'<c r="{ref}" t="inlineStr"><is><t>{escape(val)}</t></is></c>')
             rows.setdefault(row, []).append((col, cell))
         body = "".join(f'<row r="{r}">' + "".join(c for _k, c in sorted(cs, key=lambda t: (len(t[0]), t[0]))) + "</row>"
                        for r, cs in sorted(rows.items()))

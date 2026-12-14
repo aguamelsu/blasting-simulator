@@ -47,7 +47,8 @@ from ..governance.fingerprint import key_of, measurement_key, reconciliation_key
 from . import quantities as Q
 from .tables import M4C_TABLE_NAMES
 
-METHOD_SET = "cm3"
+METHOD_SET = "cm3"                  # 4.dev-m4c.2 ... 4.dev-m4e.1 (rows and hash never change)
+HISTORICAL_METHOD_SET = "cm4"       # 4.dev-m6.1 = cm3 + register transcriptions + directly reported maximum PPV
 MICROPHONE_LABEL_NOMIS = ("Air", "Overpressure")
 SENSOR_CHECK_FIELDS = ("sensor_check_result.", "sensor_check_frequency.", "sensor_check_overswing_ratio.")
 COMPONENT_EVIDENCE = {
@@ -168,7 +169,27 @@ SET_DEFINITION = {
 }
 
 
-def method_rows() -> list[dict[str, Any]]:
+def method_rows(method_set: str = METHOD_SET) -> list[dict[str, Any]]:
+    """The method definitions of a set. cm4 is cm3 unchanged plus one row stating what it adds, so nothing computed
+    under cm3 is redefined (and no earlier decision goes stale)."""
+    if method_set == HISTORICAL_METHOD_SET:
+        definition = {"method_set": method_set, "extends": METHOD_SET,
+                      "base_method_set_sha256": method_set_sha256(METHOD_SET),
+                      "register_fields": {k: list(v) for k, v in Q.REGISTER_FIELDS.items()},
+                      "direct_metrics": dict(Q.DIRECT_METRICS),
+                      "historical_register_transcription": "one item per register value; never paired: a register "
+                                                           "row is not linked to an event, deployment or recording",
+                      "event_less_items": "a transcription of a document that belongs to no event is never paired",
+                      "labelling": "only items defined by these additions carry method_set cm4"}
+        text = canonical.dumps(definition)
+        extension = {"method_id": method_set, "method_version": "1", "method_set": method_set,
+                     "method_kind": "method_set", "definition_json": text,
+                     "definition_sha256": canonical.sha256_hex(text),
+                     "description": "Extension cm4 (M6): historical register transcriptions and a directly reported "
+                                    "maximum component PPV; every cm3 rule unchanged."}
+        return sorted(method_rows(METHOD_SET) + [extension], key=lambda r: r["method_id"])
+    if method_set != METHOD_SET:
+        raise ValueError(f"unknown comparison method set {method_set!r}")
     rows = []
     for m in (M2_METHOD, PP_METHOD, RC_METHOD):
         text = canonical.dumps(m["definition"])
@@ -183,8 +204,8 @@ def method_rows() -> list[dict[str, Any]]:
     return sorted(rows, key=lambda r: r["method_id"])
 
 
-def method_set_sha256() -> str:
-    return next(r["definition_sha256"] for r in method_rows() if r["method_id"] == METHOD_SET)
+def method_set_sha256(method_set: str = METHOD_SET) -> str:
+    return next(r["definition_sha256"] for r in method_rows(method_set) if r["method_id"] == method_set)
 
 
 def item_id(kind: str, key: str) -> str:
@@ -317,7 +338,7 @@ def _apply_value(item: dict[str, Any], quantity: str, value: Decimal | None) -> 
 
 def _measurement_item(m: dict[str, Any], ix: _Index) -> dict[str, Any]:
     key = measurement_key(m)
-    quantity = Q.METRIC_QUANTITY[m["metric"]]
+    quantity = {**Q.METRIC_QUANTITY, **Q.DIRECT_METRICS}[m["metric"]]
     reported = m["origin"] == "instrument_reported"
     it = _blank_item()
     it.update(item_id=item_id("measurement", key), item_kind="measurement", measurement_key=key,
@@ -370,7 +391,8 @@ def _measurement_item(m: dict[str, Any], ix: _Index) -> dict[str, Any]:
 
 
 def _transcription_item(a: dict[str, Any], ix: _Index, qualifiers: dict[tuple, str]) -> dict[str, Any]:
-    quantity, sclass = Q.TRANSCRIPTION_FIELDS[a["field_name"]]
+    register = a["field_name"] in Q.REGISTER_FIELDS
+    quantity, sclass = (Q.REGISTER_FIELDS if register else Q.TRANSCRIPTION_FIELDS)[a["field_name"]]
     it = _blank_item()
     it.update(item_id=item_id("assertion", a["assertion_id"]), item_kind="assertion", assertion_id=a["assertion_id"],
               event_id=a["event_id"], source_id=a["source_id"], evidence_role="engineering_transcription",
@@ -392,6 +414,10 @@ def _transcription_item(a: dict[str, Any], ix: _Index, qualifiers: dict[tuple, s
             it.update(acquisition_status="recording_unresolved",
                       acquisition_basis=f"document linked to the deployment, which has {len(refs)} recording "
                                         "reference(s); the transcribed recording is not identified")
+    elif register:
+        it.update(evidence_role="historical_register_transcription", acquisition_status="deployment_unresolved",
+                  acquisition_basis="historical register row: the register identifies no event, instrument "
+                                    "deployment or recording for the value")
     else:
         it.update(acquisition_status="deployment_unresolved",
                   acquisition_basis=f"{a['entity_type']}-level assertion: the document does not link the value to an "
@@ -484,6 +510,7 @@ def _derived_max_items(items: list[dict[str, Any]], ix: _Index) -> list[dict[str
 
 def characteristics(data: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     ix = _Index(data)
+    fields = set(Q.TRANSCRIPTION_FIELDS) | set(Q.REGISTER_FIELDS)
     items = [_measurement_item(m, ix) for m in data.get("deployment_measurements", [])]
     qual = {}
     by_field = {(a["source_id"], a["entity_id"], a["locator"], a["field_name"]): a for a in data.get("field_assertions", [])}
@@ -492,8 +519,12 @@ def characteristics(data: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any
             if fld == qf:
                 qual[(sid, eid, loc, main)] = a["value_original"]
     items += [_transcription_item(a, ix, qual) for a in data.get("field_assertions", [])
-              if a["field_name"] in Q.TRANSCRIPTION_FIELDS]
+              if a["field_name"] in fields]
     items += _derived_max_items(items, ix)
+    for it in items:                       # only what the cm4 additions define is labelled cm4
+        if it["evidence_role"] == "historical_register_transcription" or (
+                it["item_kind"] == "measurement" and it["quantity_id"] == "max_component_ppv"):
+            it["method_set"] = HISTORICAL_METHOD_SET
     return sorted(items, key=lambda r: r["item_id"])
 
 
@@ -713,7 +744,7 @@ def comparisons(data: dict[str, list[dict[str, Any]]], items: list[dict[str, Any
         add(_compare(M2_METHOD["method_id"], rep, der, "same_acquisition_derived", assoc, circular, m2=r))
 
     reported = [i for i in items if i["evidence_role"] in ("instrument_report", "derived_from_instrument_report")]
-    trans = [i for i in items if i["evidence_role"] == "engineering_transcription"]
+    trans = [i for i in items if i["evidence_role"] == "engineering_transcription" and i["event_id"] is not None]
     # 2. repeated instrument reports of the same deployment, channel and metric
     groups: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
     for i in reported:
@@ -755,10 +786,14 @@ def comparisons(data: dict[str, list[dict[str, Any]]], items: list[dict[str, Any
     return [out[k] for k in sorted(out)]
 
 
-def build(data: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
-    """The three M4C tables for a schema-3 dataset (pure; the input is not modified)."""
+def build(data: dict[str, list[dict[str, Any]]], method_set: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    """The three M4C tables for a dataset (pure; the input is not modified). ``method_set``: the set the target
+    schema declares; None = cm4 exactly when the data hold something only cm4 defines."""
     items = characteristics(data)
-    return {"measurement_characteristics": items, "comparison_methods": method_rows(),
+    if method_set is None:
+        extended = any(i["method_set"] == HISTORICAL_METHOD_SET for i in items)
+        method_set = HISTORICAL_METHOD_SET if extended else METHOD_SET
+    return {"measurement_characteristics": items, "comparison_methods": method_rows(method_set),
             "comparisons": comparisons(data, items)}
 
 

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -35,6 +36,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     ing = sub.add_parser("ingest", help="Scan the raw directory and update the dataset")
     _add_common(ing)
+    ing.add_argument("--register-dir",
+                     help="Historical multi-event sources (vibration registers and documents belonging to no event "
+                          "folder), read-only; development ingestion only (env ABC_PIPELINE_REGISTER_DIR)")
     ing.add_argument("--require-ready", dest="require_ready_marker", action="store_true", default=None,
                      help="Only ingest event folders that contain the READY marker")
     ing.add_argument("--profile", choices=["local", "shared_onedrive"],
@@ -71,6 +75,12 @@ def build_parser() -> argparse.ArgumentParser:
     gov.add_argument("action", choices=["status", "verify-backup"])
     gov.add_argument("--bundle", help="Bundle directory for verify-backup")
 
+    ass = sub.add_parser("assess", help="Write the population assessment of a development snapshot (read-only on "
+                                        "the database). The output describes real evidence: keep it out of Git")
+    _add_common(ass)
+    ass.add_argument("--out", required=True, help="Directory for population_assessment.json and .md, and their "
+                                                  "counts-only *_aggregate companions")
+
     sch = sub.add_parser("schema", help="Print the schema reference (Markdown)")
     sch.add_argument("--markdown", action="store_true", help=argparse.SUPPRESS)
     return parser
@@ -78,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _cfg(args: argparse.Namespace):
     keys = ("profile", "raw_dir", "output_dir", "require_ready_marker", "ready_marker_name",
-            "settle_seconds", "allow_empty_root", "log_level", "dev_dir")
+            "settle_seconds", "allow_empty_root", "log_level", "dev_dir", "register_dir")
     cli = {k: getattr(args, k, None) for k in keys}
     return load_config(cli, config_file=args.config)
 
@@ -106,6 +116,9 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
     if selection.active and cfg.dev_dir is None:
         raise IngestError("--reprocess needs a development database: give --dev-dir (or set dev_dir / "
                           "ABC_PIPELINE_DEV_DIR). Production reprocessing is not available in M5.")
+    if args.register_dir and cfg.dev_dir is None:
+        raise IngestError("--register-dir is read by development ingestion only: give --dev-dir (or set dev_dir / "
+                          "ABC_PIPELINE_DEV_DIR). Production ingestion does not read historical registers.")
     if cfg.dev_dir is not None or args.dry_run:
         if cfg.dev_dir is not None:
             rep = devingest.run(cfg, dev_dir=cfg.dev_dir, dry_run=args.dry_run, selection=selection)
@@ -124,6 +137,29 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
     print(f"open failures     : {s['failures_open']}   open flags: {s['flags_open']}")
     for event_id, path, code in s["deferred_detail"]:
         print(f"  deferred [{code}] {path}")
+    return 0
+
+
+def _cmd_assess(args: argparse.Namespace) -> int:
+    from . import assessment, devstore
+
+    cfg = _cfg(args)
+    if cfg.dev_dir is None:
+        raise IngestError("assess needs a development database: give --dev-dir (or set dev_dir / ABC_PIPELINE_DEV_DIR)")
+    out, dev = Path(args.out).resolve(), Path(cfg.dev_dir).resolve()
+    if out == dev or dev in out.parents:
+        raise IngestError("--out must be outside the development database")
+    info = devstore.inspect(cfg.dev_dir)
+    result = assessment.assess(info["tables"], {"snapshot_id": info["snapshot_id"],
+                                                "schema_version": info["manifest"]["schema_version"]})
+    out.mkdir(parents=True, exist_ok=True)
+    for name, text in (("population_assessment.json", json.dumps(result, indent=1, sort_keys=True, ensure_ascii=False)),
+                       ("population_assessment.md", assessment.markdown(result)),
+                       ("population_assessment_aggregate.json",
+                        json.dumps(assessment.aggregate(result), indent=1, sort_keys=True, ensure_ascii=False)),
+                       ("population_assessment_aggregate.md", assessment.markdown_aggregate(result))):
+        (out / name).write_text(text, encoding="utf-8")
+        print(out / name)
     return 0
 
 
@@ -243,6 +279,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "ingest":
             return _cmd_ingest(args)
+        if args.command == "assess":
+            return _cmd_assess(args)
         if args.command == "inspect":
             return _cmd_inspect(args)
         if args.command == "verify":

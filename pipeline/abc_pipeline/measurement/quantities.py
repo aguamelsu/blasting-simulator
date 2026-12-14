@@ -84,6 +84,17 @@ TRANSCRIPTION_FIELDS = {
     "report.air_overpressure_db": ("sound_level_unspecified", "microphone"),
     "report.sound_level_db": ("sound_level_unspecified", "microphone"),
 }
+# M6 (method set cm4): values of a historical register. The field name carries what the column header defines.
+REGISTER_FIELDS = {
+    "register.vibration_velocity": ("vibration_velocity_unspecified", "geophone"),
+    "register.max_component_ppv": ("max_component_ppv", "geophone"),
+    "register.peak_vector_sum": ("peak_vector_sum", "geophone"),
+    "register.frequency": ("frequency_unspecified", "geophone"),
+    "register.sound_level_db": ("sound_level_unspecified", "microphone"),
+}
+# M6 (cm4): an instrument metric that states the maximum component PPV itself
+DIRECT_METRICS = {"max_component_ppv": "max_component_ppv"}
+
 # raw descriptive text kept next to a transcription (never interpreted)
 QUALIFIER_FIELDS = {"report.vibration_reading": "report.vibration_axis_label"}
 

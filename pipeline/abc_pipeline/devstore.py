@@ -56,8 +56,10 @@ from .governance.records import parse_utc
 from .governance.store import GovernanceError, GovernanceState, GovernanceStore, parse_head
 from .governance.tables import DEV_SCHEMA_ID as M4B_DEV_SCHEMA_ID, GOVERNANCE_TABLES
 from .eligibility import evaluate as m4e
+from .eligibility import rules as m4e_rules
 from .eligibility.tables import (DERIVED_TABLE_NAMES as M4E_DERIVED, INPUT_TABLE_NAMES as M4E_INPUT,
                                  M4E_DEV_SCHEMA_ID, M4E_TABLE_NAMES)
+from .historical import M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID
 from .identity import recordings as m4d
 from .identity.tables import (EVIDENCE_TABLE_NAMES as M4D_EVIDENCE_TABLES, M4D_DEV_SCHEMA_ID, M4D_TABLE_NAMES,
                               SUPERSEDED_M4D_SCHEMA_IDS)
@@ -65,9 +67,21 @@ from .measurement import compare as m4c
 from .measurement.tables import M4C_DEV_SCHEMA_ID, M4C_TABLE_NAMES, SUPERSEDED_M4C_SCHEMA_IDS
 from .store import CURRENT_FILE, DEV_MARKER, SNAPSHOT_DIR, TMP_PREFIX
 
-DEV_SCHEMA_ID = M4E_DEV_SCHEMA_ID                              # written by publish()
-SUPPORTED_DEV_SCHEMAS = (M4B_DEV_SCHEMA_ID, M4C_DEV_SCHEMA_ID, M4D_DEV_SCHEMA_ID, M4E_DEV_SCHEMA_ID)  # readable
+DEV_SCHEMA_ID = M6_R2_DEV_SCHEMA_ID                            # written by publish()
+SUPPORTED_DEV_SCHEMAS = (M4B_DEV_SCHEMA_ID, M4C_DEV_SCHEMA_ID, M4D_DEV_SCHEMA_ID, M4E_DEV_SCHEMA_ID,
+                         M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID)                     # readable
 GOVERNANCE_TABLE_NAMES = tuple(t.name for t in GOVERNANCE_TABLES)
+
+
+def method_set_of(schema_id: str) -> str:
+    """The comparison method set a development schema is computed with (earlier schemas keep theirs)."""
+    return (m4c.HISTORICAL_METHOD_SET if schema_id in (M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID)
+            else m4c.METHOD_SET)
+
+
+def rule_set_of(schema_id: str) -> str:
+    """The eligibility rule set a development schema is evaluated with: a stored snapshot is verified with its own."""
+    return m4e_rules.RULE_SET_2 if schema_id == M6_R2_DEV_SCHEMA_ID else m4e_rules.RULE_SET
 
 
 def _base_names() -> tuple[str, ...]:
@@ -362,7 +376,8 @@ def _governance_consistency(man: dict[str, Any], data: dict[str, list[dict[str, 
     if all(n in defn.tables for n in M4D_TABLE_NAMES):
         rebuilt.update(m4d.apply({n: data[n] for n in M4D_EVIDENCE_TABLES}, evidence, ev, st.decisions.records))
     if all(n in defn.tables for n in M4E_TABLE_NAMES):
-        rebuilt.update(m4e.build(evidence, evidence, {**{n: data[n] for n in M4D_EVIDENCE_TABLES}, **rebuilt}, ev))
+        rebuilt.update(m4e.build(evidence, evidence, {**{n: data[n] for n in M4D_EVIDENCE_TABLES}, **rebuilt}, ev,
+                                 rule_set_of(man["schema_version"]), rebuilt["decision_evidence"]))
     for name, rows in rebuilt.items():
         if sh.table_hash(defn, name, rows) != sh.table_hash(defn, name, data[name]):
             problems.append(f"{name}: stored rows are not what the stored governance lines and evidence produce")
@@ -384,12 +399,13 @@ def _identity_evidence_consistency(defn: sh.SchemaDefinition, data: dict[str, li
 def _measurement_consistency(defn: sh.SchemaDefinition, data: dict[str, list[dict[str, Any]]]) -> list[str]:
     """The stored M4C tables are exactly what their recorded comparison method set produces from the snapshot's own
     schema-3 tables (a method set unknown to this code is refused rather than trusted)."""
+    method_set = method_set_of(defn.schema_id)
     if sh.table_hash(defn, "comparison_methods", data["comparison_methods"]) != \
-            sh.table_hash(defn, "comparison_methods", m4c.method_rows()):
+            sh.table_hash(defn, "comparison_methods", m4c.method_rows(method_set)):
         return ["comparison_methods: the snapshot was computed with a comparison method set this code does not "
-                f"implement (this code implements {m4c.METHOD_SET} {m4c.method_set_sha256()[:16]})"]
-    rebuilt = m4c.build({n: data[n] for n in _base_names()})
-    return [f"{name}: stored rows are not what {m4c.METHOD_SET} produces from the snapshot's evidence"
+                f"implement (this code implements {method_set} {m4c.method_set_sha256(method_set)[:16]})"]
+    rebuilt = m4c.build({n: data[n] for n in _base_names()}, method_set)
+    return [f"{name}: stored rows are not what {method_set} produces from the snapshot's evidence"
             for name in M4C_TABLE_NAMES
             if sh.table_hash(defn, name, rebuilt[name]) != sh.table_hash(defn, name, data[name])]
 
@@ -426,7 +442,7 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
     if all(n in defn.tables for n in M4E_TABLE_NAMES):                 # evidence inputs (empty unless supplied)
         base_tables.update({n: [dict(r) for r in dataset.get(n, [])] for n in M4E_INPUT})
     if all(n in defn.tables for n in M4C_TABLE_NAMES):
-        base_tables.update(m4c.build(base_tables))
+        base_tables.update(m4c.build(base_tables, method_set_of(schema_id)))
     identity = all(n in defn.tables for n in M4D_TABLE_NAMES)
     if identity:
         base_tables.update(m4d.evidence(base_tables, base_tables["measurement_characteristics"]))
@@ -436,7 +452,8 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
         tables.update(m4d.apply({n: base_tables[n] for n in M4D_EVIDENCE_TABLES}, base_tables, ev,
                                 st.decisions.records))
     if all(n in defn.tables for n in M4E_TABLE_NAMES):
-        tables.update(m4e.build(base_tables, base_tables, tables, ev))
+        tables.update(m4e.build(base_tables, base_tables, tables, ev, rule_set_of(schema_id),
+                                gov["decision_evidence"]))
     errors = [e for n, t in defn.tables.items() for e in sh.validate_rows(t, tables[n])]
     errors += sh.validate_foreign_keys(defn, tables)
     if errors:

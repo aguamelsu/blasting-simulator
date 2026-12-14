@@ -1,4 +1,4 @@
-﻿# ABC ingestion pipeline
+# ABC ingestion pipeline
 
 ETL pipeline for industrial seismology data (blast events, seismograph reports, raw waveforms).
 Everything lives in `pipeline/`; the research notebooks in the repository root are untouched.
@@ -14,7 +14,7 @@ independent corroboration and a disputed time stays provisional (`events.detonat
 The views `event_quality` / `event_research_eligibility` keep separate quality dimensions and make provisional
 events `exploratory_only` by default (`docs/RESEARCH_ELIGIBILITY.md`). **Not yet implemented:** comprehensive reconciliation of report values
 against waveforms (M4; since delivered, below), incremental enhancements beyond what the extractors need (M5; since
-delivered, below), historical workbook import (M6), final notebooks (M7). Documentation: `docs/` (`SCHEMA.md`, `ENGINEERING_ASSETS.md`,
+delivered, below), historical workbook import (M6, below), final notebooks (M7). Documentation: `docs/` (`SCHEMA.md`, `ENGINEERING_ASSETS.md`,
 `DOCUMENT_EXTRACTORS.md`, `TIME.md`, `IDENTITY.md`, `RECONCILIATION.md`, `RESEARCH_ELIGIBILITY.md`,
 `MILESTONE4_PROPOSAL.md`).
 
@@ -35,7 +35,11 @@ result belongs to one purpose and grain. See `docs/ELIGIBILITY.md` and `docs/M4E
 reprocessing, publication retry (D08) and synchronization reporting for an isolated development database, content
 verification of stored files, protection of previously established evidence, and the NOMIS positional-assignment and
 component-scheme corrections. No schema change; production not migrated. See `docs/INGESTION.md` and `docs/M5_STATUS.md`.
-M6 is not begun.
+**M6 (implementation approved by the independent reviewer 2026-12-14, Revision R2, development stage):** historical vibration registers and
+documents belonging to no event, ingested into a development database (schema `4.dev-m6.2`, method set `cm4`, rule set
+`er2`), with a reproducible population assessment (`assess`). Production unchanged. See `docs/M6_STATUS.md` and
+`docs/M6_OPERATOR_GUIDE.md`. No rule is approved for operational use; M7 is not begun and must first meet the
+descriptive numerical validity requirement of `docs/M6_STATUS.md`.
 
 **Validation status of the Instantel full-header CSV extractor:** both CSV variants are supported, but the
 full-header variant has been validated on *synthetic* files only. It is not validated on real data until a
@@ -95,7 +99,8 @@ Precedence: command line > environment variable > `pipeline/pipeline.toml` > def
 | Require READY marker | `--require-ready` | `ABC_PIPELINE_REQUIRE_READY_MARKER` | off |
 | Marker file name | `--ready-marker` | `ABC_PIPELINE_READY_MARKER_NAME` | `READY.txt` |
 | Settle time (s) | `--settle-seconds` | `ABC_PIPELINE_SETTLE_SECONDS` | 5 |
-| Allow empty raw root | `--allow-empty-root` | `ABC_PIPELINE_ALLOW_EMPTY_ROOT` | off |
+| Allow empty raw root (or register directory) | `--allow-empty-root` | `ABC_PIPELINE_ALLOW_EMPTY_ROOT` | off |
+| Historical registers, development only | `--register-dir` | `ABC_PIPELINE_REGISTER_DIR` | not set |
 
 The raw directory can be a locally synchronised OneDrive folder; spaces, accents, `~` and
 environment variables in paths are supported. The output directory must not be inside the raw

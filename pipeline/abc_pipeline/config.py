@@ -64,6 +64,9 @@ class Config:
     governance_witness_dirs: tuple[Path, ...] = ()
     # M5: isolated DEVELOPMENT database (devstore) that `ingest --dev-dir` publishes to. None = not configured.
     dev_dir: Path | None = None
+    # M6: historical multi-event sources (vibration registers and documents that belong to no event folder). Read-only;
+    # read by development ingestion only, never by production ingestion. None = not configured.
+    register_dir: Path | None = None
 
 
 def _expand(value: Any, base: Path | None = None) -> Path:
@@ -99,7 +102,7 @@ def _apply(cfg: Config, values: Mapping[str, Any], base: Path | None) -> Config:
     for key, value in values.items():
         if value is None:
             continue
-        if key in ("raw_dir", "output_dir", "decisions_dir", "governance_dir", "dev_dir"):
+        if key in ("raw_dir", "output_dir", "decisions_dir", "governance_dir", "dev_dir", "register_dir"):
             updates[key] = _expand(value, base)
         elif key == "governance_witness_dirs":
             items = value.split(os.pathsep) if isinstance(value, str) else value
@@ -132,7 +135,7 @@ def governance_location_problems(cfg: Config, env: Mapping[str, str] | None = No
     problems = []
     for name in ("decisions_dir", "governance_dir"):
         path = getattr(cfg, name)
-        for other in ("output_dir", "raw_dir", "dev_dir"):
+        for other in ("output_dir", "raw_dir", "dev_dir", "register_dir"):
             if getattr(cfg, other) is not None and _nested(path, getattr(cfg, other)):
                 problems.append(f"{name} ({path}) must not be the same as or nested with {other} "
                                 f"({getattr(cfg, other)}): rebuilding the database must never touch governance records")
@@ -155,6 +158,11 @@ def _validate(cfg: Config) -> Config:
         raise ConfigError(f"dev_dir ({cfg.dev_dir}) must not be the same as or nested with raw_dir ({raw}) or "
                           f"output_dir ({out}): the raw directory is read-only and a development database is "
                           "separate from the production output directory")
+    if cfg.register_dir is not None:
+        for name, other in (("raw_dir", raw), ("output_dir", out), ("dev_dir", cfg.dev_dir)):
+            if other is not None and _nested(cfg.register_dir, other):
+                raise ConfigError(f"register_dir ({cfg.register_dir}) must not be the same as or nested with {name} "
+                                  f"({other}): historical sources are read-only and separate")
     governance_problems = governance_location_problems(cfg)
     if governance_problems:
         raise ConfigError("; ".join(governance_problems))
@@ -192,7 +200,7 @@ def load_config(
         for name in (
             "raw_dir", "output_dir", "require_ready_marker",
             "ready_marker_name", "settle_seconds", "allow_empty_root", "log_level",
-            "decisions_dir", "governance_dir", "governance_witness_dirs", "dev_dir",
+            "decisions_dir", "governance_dir", "governance_witness_dirs", "dev_dir", "register_dir",
         )
     }
     env_values["profile"] = env.get(ENV_PREFIX + "PROFILE")

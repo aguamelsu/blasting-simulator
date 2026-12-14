@@ -17,7 +17,7 @@ import logging
 import os
 import time
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .config import Config
@@ -25,6 +25,9 @@ from .hashing import sha256_file
 from .integrity import probe_file
 
 log = logging.getLogger("abc_pipeline.discovery")
+
+# pseudo-folder of the historical sources (``register_dir``): they belong to no event (event_id None)
+REGISTER_FOLDER = "@register"
 
 IGNORED_PATTERNS = (
     "~$*", ".~lock.*", "*.tmp", "*.temp", "*.crdownload", "*.part", "*.partial",
@@ -53,8 +56,8 @@ def is_cloud_placeholder(st: os.stat_result) -> bool:
 
 @dataclass(frozen=True)
 class FileObservation:
-    relative_path: str          # POSIX, NFC, relative to the raw root
-    event_id: str
+    relative_path: str          # POSIX, NFC, relative to the raw root ("@register/..." for historical sources)
+    event_id: str | None        # None: a historical source
     status: str                 # "ok" | "deferred" | "ignored"
     stage: str | None = None    # for deferred: discovery | integrity | read
     code: str | None = None     # reason code for deferred/ignored
@@ -65,7 +68,7 @@ class FileObservation:
 
 @dataclass
 class EventScan:
-    event_id: str
+    event_id: str | None
     folder_name: str
     ready_marker_present: bool
     status: str = "scanned"     # "scanned" | "awaiting_ready" | "id_collision"
@@ -79,7 +82,7 @@ class ScanResult:
 
     @property
     def event_ids_on_disk(self) -> set[str]:
-        return {e.event_id for e in self.events}
+        return {e.event_id for e in self.events if e.event_id is not None}
 
     def scanned(self) -> list[EventScan]:
         return [e for e in self.events if e.status == "scanned"]
@@ -130,8 +133,16 @@ def _scan_event_files(folder: Path, root: Path, event_id: str, cfg: Config, now:
     return observations
 
 
-def scan_raw_root(cfg: Config, now: float | None = None) -> ScanResult:
-    """Discover event folders and inspect their files (read-only)."""
+def scan_register_dir(cfg: Config, now: float) -> EventScan:
+    """The historical sources as one pseudo-folder of no event (read-only, same integrity probes)."""
+    files = _scan_event_files(cfg.register_dir, cfg.register_dir, None, cfg, now)
+    return EventScan(None, REGISTER_FOLDER, False, "scanned",
+                     [replace(f, relative_path=f"{REGISTER_FOLDER}/{f.relative_path}") for f in files])
+
+
+def scan_raw_root(cfg: Config, now: float | None = None, include_registers: bool = False) -> ScanResult:
+    """Discover event folders and inspect their files (read-only). ``include_registers`` adds the historical
+    sources of ``register_dir``; production ingestion never does."""
     root = cfg.raw_dir
     now = time.time() if now is None else now
     result = ScanResult(root=root)
@@ -145,7 +156,7 @@ def scan_raw_root(cfg: Config, now: float | None = None) -> ScanResult:
         by_id.setdefault(nfc(folder.name), []).append(folder)
 
     for event_id, same_id in by_id.items():
-        if len(same_id) > 1:
+        if len(same_id) > 1 or (include_registers and event_id == REGISTER_FOLDER):
             # Two folders normalise to the same identifier: ambiguous, never merge.
             log.warning("Event id %r is ambiguous (%d folders); deferred", event_id, len(same_id))
             result.events.append(EventScan(event_id, same_id[0].name, False, "id_collision"))
@@ -161,4 +172,6 @@ def scan_raw_root(cfg: Config, now: float | None = None) -> ScanResult:
         else:
             event.files = _scan_event_files(folder, root, event_id, cfg, now)
         result.events.append(event)
+    if include_registers and cfg.register_dir is not None:
+        result.events.append(scan_register_dir(cfg, now))
     return result
