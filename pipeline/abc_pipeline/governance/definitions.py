@@ -123,7 +123,9 @@ def definition_hashes() -> dict[str, str]:
 # --------------------------------------------------------------------------- #
 POLICY_KEYS = {"policy_format": int, "policy_id": str, "fingerprint_version": str, "lifecycle_version": str,
                "authority_matrix_version": str}
-POLICY_OPTIONAL = {"description": str, "backup_targets": list}
+POLICY_OPTIONAL = {"description": str, "backup_targets": list, "approved_analyses": list}
+# M7: the organisational approval of one analysis specification under one rule set (abc_pipeline.research)
+APPROVAL_KEYS = ("name", "spec_sha256", "rules_sha256", "approved_by", "approval_ref")
 
 
 class PolicyError(ValueError):
@@ -150,6 +152,13 @@ def parse_policy(text: str) -> dict[str, Any]:
         raise PolicyError(f"policy: unknown lifecycle_version {data['lifecycle_version']!r}")
     if data["authority_matrix_version"] not in AUTHORITY_MATRIX_VERSIONS:
         raise PolicyError(f"policy: unknown authority_matrix_version {data['authority_matrix_version']!r}")
+    approvals = data.get("approved_analyses", [])
+    if not isinstance(approvals, list) or any(
+            not isinstance(a, dict) or set(a) != set(APPROVAL_KEYS)
+            or not all(isinstance(v, str) and v.strip() for v in a.values()) for a in approvals):
+        raise PolicyError(f"policy: each approved_analyses entry needs exactly the text fields {list(APPROVAL_KEYS)}")
+    if len({a["name"] for a in approvals}) != len(approvals):
+        raise PolicyError("policy: approved_analyses names one specification twice")
     return data
 
 

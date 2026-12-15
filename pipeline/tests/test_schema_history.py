@@ -70,7 +70,7 @@ def test_frozen_ids_cannot_be_rewritten(tmp_path):
 
 
 def test_unknown_identifiers_are_refused():
-    for bad in ("4", "99", "3.1", "4.dev-x", ""):
+    for bad in ("6", "99", "3.1", "4.dev-x", ""):
         with pytest.raises(sh.SchemaDefinitionError):
             sh.definition(bad)
 

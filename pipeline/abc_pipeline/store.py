@@ -45,6 +45,8 @@ SNAPSHOT_DIR = "snapshots"
 TMP_PREFIX = ".tmp-"
 # A development database (schema 4.dev-*, see devstore.py) carries this marker; production code refuses it.
 DEV_MARKER = "DEVELOPMENT_DATABASE.json"
+# A governed database (a proposed production schema, devstore.py); this schema-3 code refuses it too.
+GOVERNED_MARKER = "GOVERNED_DATABASE.json"
 
 Dataset = dict[str, list[dict[str, Any]]]
 
@@ -118,6 +120,10 @@ def current_pointer(output_dir: Path) -> dict[str, Any] | None:
         raise SnapshotIntegrityError(str(output_dir), [
             f"{output_dir} is a DEVELOPMENT database ({DEV_MARKER}); production code never reads or publishes "
             "development schemas - use abc_pipeline.devstore"])
+    if (output_dir / GOVERNED_MARKER).exists():
+        raise SnapshotIntegrityError(str(output_dir), [
+            f"{output_dir} is a GOVERNED database ({GOVERNED_MARKER}, a proposed production schema); this schema-3 code never reads or "
+            "publishes it - use abc_pipeline.devstore / abc_pipeline.research"])
     path = output_dir / CURRENT_FILE
     if not path.exists():
         snap_root = output_dir / SNAPSHOT_DIR

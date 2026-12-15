@@ -139,10 +139,11 @@ def build_dataset(cfg: Config, output_dir: Path, prior: dict[str, Any] | None, s
     t = time.monotonic()
     derived = derive.build(tables, entries, output_dir, run_id, with_history=schema_id is not None)
     tables.update({name: derived.tables[name] for name in derive.DERIVED_TABLES})
-    if schema_id is not None:     # predictions read from registers are rebuilt; other prediction inputs are kept
-        kept = [p for p in tables.get("predictions", [])
-                if not p["prediction_id"].startswith(historical.PREDICTION_PREFIX)]
+    if schema_id is not None:     # register and transcribed predictions are rebuilt; other prediction inputs are kept
+        rebuilt = (historical.PREDICTION_PREFIX, historical.transcription.PREDICTION_PREFIX)
+        kept = [p for p in tables.get("predictions", []) if not p["prediction_id"].startswith(rebuilt)]
         tables["predictions"] = kept + derived.tables["predictions"]
+        tables["prediction_transcriptions"] = derived.tables["prediction_transcriptions"]
     # curated event columns and association corroboration are recomputed from scratch each run
     for row in tables["events"]:
         for col in curate.CURATED_COLUMNS:

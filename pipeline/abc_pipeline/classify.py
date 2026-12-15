@@ -45,6 +45,8 @@ def _classify_text(path: Path) -> Classified:
         return Classified("native_engineering_file", "dxf")
     if stripped.startswith("<") and re.search(r"<kml[\s>]", head[:2048]):
         return Classified("native_engineering_file", "kml")
+    if stripped.startswith("{") and '"abc_prediction_transcription"' in head:
+        return Classified("prediction_transcription")
     rows = list(csv.reader(head.splitlines()[:6]))
     if len(rows) >= 2 and rows[0][:1] == ["EventType"] and "Full Waveform" in rows[0][1:2]:
         return Classified("instantel_csv_full_header", "instantel")

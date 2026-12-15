@@ -30,6 +30,7 @@ from typing import Any
 import numpy as np
 
 from . import curate, historical, reconcile, units, waveforms
+from .extractors import prediction_transcription
 from .extract import Entry
 from .extractors.register_xlsx import DOC_TYPE as REGISTER
 from .flags import Detection, _d
@@ -701,6 +702,7 @@ def build(tables: dict[str, list[dict[str, Any]]], entries: dict[str, Entry], ou
     # ---- historical sources: registers and documents that belong to no event (M6) --------------------------------
     register_rows: list[dict] = []
     predictions: list[dict] = []
+    transcriptions: list[dict] = []
     if with_history:
         associated = {a["source_id"] for a in tables["source_event_associations"]}
         eventless = {p["source_id"] for p in tables["source_paths"] if p["event_id"] is None} - associated
@@ -726,8 +728,22 @@ def build(tables: dict[str, list[dict[str, Any]]], entries: dict[str, Entry], ou
                     "field_name": a.field_name, "value_original": a.value_original, "value_normalized": norm,
                     "unit_original": a.unit_original, "unit_standard": ustd, "source_id": sid, "locator": a.locator,
                     "parser_version": ex.extractor, "extracted_run_id": prior_run.get(aid, run_id)})
-            rows, preds = historical.register_rows(sid, ex)
-            register_rows += rows
+            if e.doc_type == REGISTER:
+                rows, preds = historical.register_rows(sid, ex)
+                register_rows += rows
+                predictions += preds
+        registered = {r["source_id"] for r in tables["source_registry"]}
+        for sid, e in sorted(entries.items()):
+            if e.doc_type != prediction_transcription.DOC_TYPE or e.extraction is None:
+                continue
+            document = e.extraction.records[0]["document_sha256"]
+            if document not in registered:
+                det.append(_d(None, "warning", "TRANSCRIPTION_DOCUMENT_NOT_REGISTERED", sid,
+                              f"The transcribed document {document[:12]} is not a registered source: no value of the "
+                              "transcription is used."))
+                continue
+            rows, preds = historical.transcription_rows(sid, e.extraction)
+            transcriptions += rows
             predictions += preds
 
     out["instruments"] = sorted(instruments.values(), key=lambda r: r["instrument_id"])
@@ -739,6 +755,7 @@ def build(tables: dict[str, list[dict[str, Any]]], entries: dict[str, Entry], ou
     out["event_geometry"] = geometry
     out["historical_measurements"] = register_rows
     out["predictions"] = predictions
+    out["prediction_transcriptions"] = transcriptions
     out["engineering_asset_occurrences"] = list(occurrences.values())
     out["engineering_assets"] = [
         {"asset_id": sha, "asset_kind": a["asset_kind"], "media_type": a["media_type"], "size_bytes": a["size_bytes"],

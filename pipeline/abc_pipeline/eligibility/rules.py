@@ -311,7 +311,13 @@ def level(rule_id: str, dimension: str) -> str:
 
 def definition(rule_set: str = RULE_SET) -> dict[str, Any]:
     reasons, rules = _tables(rule_set)
-    extra = {"current_research_rule": CURRENT_RESEARCH_RULE} if rule_set == RULE_SET_2 else {}
+    extra = {"current_research_rule": CURRENT_RESEARCH_RULE} if rule_set != RULE_SET else {}
+    if rule_set == RULE_SET_3:
+        extra["value_validity"] = VALUE_VALIDITY_RULE
+    if rule_set == RULE_SET_4:
+        extra["value_validity"] = VALUE_VALIDITY_RULE + "; a number the 64-bit floating-point output cannot hold " \
+                                                        "(it would become zero or infinity) is not usable"
+        extra["channel_definitions"] = CHANNEL_QUANTITY
     return {**extra, "rule_set": rule_set, "approval_status": APPROVAL, "reason_codes": dict(sorted(reasons.items())),
             "rules": {k: rules[k] for k in rules},
             "status_rule": "exclusion reasons -> ineligible; missing or conflicting evidence -> unresolved; a "
@@ -354,8 +360,85 @@ CURRENT_RESEARCH_RULE = (
     "Nothing is invalidated, retired, ranked or selected because a file was replaced or removed")
 
 
+# ----------------------------------------------------------------------------------------------------------------
+# er3 = er2 with value validity gated in every population that serves values (M7). er1 and er2 are frozen.
+RULE_SET_3 = "er3"
+
+REASONS_3: dict[str, str] = {**REASONS_2, **{
+    "value_non_finite": "the stated value is not a finite number",
+    "value_negative_magnitude": "a peak magnitude cannot be negative",
+    "value_sign_not_interpretable": "a negative value of a quantity whose definition is not documented is not "
+                                    "established as a magnitude",
+    "value_unparseable": "the stated value cannot be parsed as a number",
+    "value_zero_unconfirmed": "a zero transcribed from a document may be a placeholder; it is not an established "
+                              "physical measurement",
+    "value_assertion_listed": "a represented value listed in the documentary numerical inventory",
+    "invalid_value_in_document": "the document states at least one value that is not usable as a measurement",
+    "recording_has_invalid_value": "the recording has at least one value that is not usable as a measurement",
+}}
+
+VALUE_VALIDITY_RULE = (
+    "documented magnitudes must be finite and non-negative; a negative value of an undocumented velocity or pressure "
+    "is unresolved; decibel levels, times relative to the trigger and waveform samples are signed; a zero transcribed "
+    "from a document is not an established physical measurement (no governance target can verify it); a "
+    "derived value is no better than its components; no value is repaired, replaced or removed")
+
+RULES_3: dict[str, dict[str, Any]] = dict(RULES_2)
+RULES_3["pop.value_assertions"] = {
+    "rule_id": "pop.value_assertions", "rule_kind": "population", "purpose": "population",
+    "profile": "value_assertions", "grain": "measurement_item",
+    "intent": "Documentary numerical inventory: every represented value, valid or not, with its status.",
+    "levels": {}, "requires": ["a represented value"],
+    "missing_values": "an item without a represented value is not a member",
+    "repeated_observations": "each documentary assertion counts once", "governance": "none",
+    "limitations": ["membership says nothing about validity: the status is stated as a limitation"],
+    "outstanding_decisions": []}
+for _id, _extra in (
+        ("pop.numerical_measurements", ["a mathematically valid value: finite, parseable, non-negative for a "
+                                        "documented magnitude"]),
+        ("pop.established_units", ["a mathematically valid value"]),
+        ("descriptive_vibration/documentary_assertion", ["a physically valid value; a documentary zero is not one"]),
+        ("descriptive_vibration/physical_observation", ["a qualifying item with a physically valid value"])):
+    RULES_3[_id] = {**RULES_2[_id], "requires": RULES_2[_id]["requires"] + _extra}
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# er4 = er3 with the waveform and value corrections of the independent M7 review. er3 is frozen: snapshots written
+# under it are re-evaluated with it.
+RULE_SET_4 = "er4"
+RULE_SETS = ("er1", "er2", "er3", "er4")          # every implemented rule set, oldest first
+CURRENT_RULE_SET = RULE_SET_4
+
+REASONS_4: dict[str, str] = {**REASONS_3, **{
+    "channel_definition_unknown": "a channel name is not a documented channel definition, or names a channel twice",
+    "amplitude_unit_incompatible": "a channel unit does not measure the quantity of its channel",
+    "sampling_rate_invalid": "the sampling rate is not a finite positive number",
+    "value_not_representable": "the stated number is outside the range of the 64-bit floating-point output",
+}}
+
+# the documented channels of the supported waveform export (Instantel); nothing is inferred from samples
+CHANNEL_QUANTITY = {"tran": "velocity", "vert": "velocity", "long": "velocity", "mic": "pressure", "micl": "pressure"}
+
+RULES_4: dict[str, dict[str, Any]] = dict(RULES_3)
+RULES_4["waveform_signal/sampled_signal"] = {
+    **RULES_3["waveform_signal/sampled_signal"],
+    "requires": ["profile content", "documented sampling rate, finite and positive"]}
+RULES_4["waveform_signal/physical_amplitude"] = {
+    **RULES_3["waveform_signal/physical_amplitude"],
+    "intent": "Purpose E (physical amplitude): content plus, for every channel, a documented channel definition and a "
+              "unit of that channel's quantity.",
+    "requires": ["profile content", "every channel is one of the documented definitions, each named once",
+                 "a recognised unit for every channel", "the unit measures the channel's quantity (geophone channel: "
+                 "velocity; microphone channel: pressure)"],
+    "missing_values": "unknown channel or unit, or a unit of another quantity: unresolved"}
+
+
 def _tables(rule_set: str) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
-    return (REASONS_2, RULES_2) if rule_set == RULE_SET_2 else (REASONS, RULES)
+    tables = {RULE_SET: (REASONS, RULES), RULE_SET_2: (REASONS_2, RULES_2), RULE_SET_3: (REASONS_3, RULES_3),
+              RULE_SET_4: (REASONS_4, RULES_4)}
+    if rule_set not in tables:
+        raise ValueError(f"eligibility rule set {rule_set!r} is not implemented")
+    return tables[rule_set]
 
 
 def rule_sha256(rule_id: str, rule_set: str = RULE_SET) -> str:

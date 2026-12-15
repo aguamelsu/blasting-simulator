@@ -1,7 +1,11 @@
-"""Isolated DEVELOPMENT databases for the M4 development schemas (M4B.4; M4C; M4D).
+"""Isolated DEVELOPMENT databases and (M7) governed databases.
 
-New snapshots are written with the current development schema ``4.dev-m4d.2`` (= ``4.dev-m4c.2`` + the six M4D
-identity tables; ``4.dev-m4d.1`` is a superseded review candidate and is refused). The M4C tables are computed from the snapshot's own schema-3 tables by ``measurement.compare``; the
+New development snapshots are written with ``DEV_SCHEMA_ID`` (``4.dev-m7.2``); earlier readable schemas stay verifiable
+under their own frozen definitions and rule sets. A GOVERNED database (marker ``GOVERNED_DATABASE.json``, kind
+``rehearsal`` or ``production``) holds only the proposed schema ``4``; kind ``production`` refuses synthetic identities
+and synthetic-marked sources.
+
+The M4C tables are computed from the snapshot's own schema-3 tables by ``measurement.compare``; the
 identity evidence (``recordings``, ``recording_evidence_links``) from those tables and the M4C items by
 ``identity.recordings.evidence``; the decision-dependent identity tables from that evidence and the lifecycle
 evaluation of the snapshot's own governance lines by ``identity.recordings.apply`` (rule set id2). Snapshots written under
@@ -61,26 +65,36 @@ from .eligibility.tables import (DERIVED_TABLE_NAMES as M4E_DERIVED, INPUT_TABLE
                                  M4E_DEV_SCHEMA_ID, M4E_TABLE_NAMES)
 from .historical import M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID
 from .identity import recordings as m4d
+from .release import (GOVERNED_SCHEMA_IDS, M7_DEV_SCHEMA_ID, M7_INPUT_TABLE_NAMES, M7_PROPOSED_SCHEMA_ID,
+                      M7_R3_DEV_SCHEMA_ID, PRODUCTION_SCHEMA_ID)
 from .identity.tables import (EVIDENCE_TABLE_NAMES as M4D_EVIDENCE_TABLES, M4D_DEV_SCHEMA_ID, M4D_TABLE_NAMES,
                               SUPERSEDED_M4D_SCHEMA_IDS)
 from .measurement import compare as m4c
 from .measurement.tables import M4C_DEV_SCHEMA_ID, M4C_TABLE_NAMES, SUPERSEDED_M4C_SCHEMA_IDS
-from .store import CURRENT_FILE, DEV_MARKER, SNAPSHOT_DIR, TMP_PREFIX
+from .store import CURRENT_FILE, DEV_MARKER, GOVERNED_MARKER, SNAPSHOT_DIR, TMP_PREFIX
 
-DEV_SCHEMA_ID = M6_R2_DEV_SCHEMA_ID                            # written by publish()
+DEV_SCHEMA_ID = M7_R3_DEV_SCHEMA_ID                            # written by publish() to a development database
 SUPPORTED_DEV_SCHEMAS = (M4B_DEV_SCHEMA_ID, M4C_DEV_SCHEMA_ID, M4D_DEV_SCHEMA_ID, M4E_DEV_SCHEMA_ID,
-                         M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID)                     # readable
+                         M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID, M7_DEV_SCHEMA_ID, M7_R3_DEV_SCHEMA_ID)   # readable
+READABLE_SCHEMAS = SUPPORTED_DEV_SCHEMAS + GOVERNED_SCHEMA_IDS
+# a GOVERNED database holds the proposed production schema; its kind never changes
+GOVERNED_KINDS = ("production", "rehearsal")
+SYNTHETIC_PATH_MARK = "synthetic"                # a production database refuses sources whose path says so
 GOVERNANCE_TABLE_NAMES = tuple(t.name for t in GOVERNANCE_TABLES)
 
 
 def method_set_of(schema_id: str) -> str:
     """The comparison method set a development schema is computed with (earlier schemas keep theirs)."""
-    return (m4c.HISTORICAL_METHOD_SET if schema_id in (M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID)
-            else m4c.METHOD_SET)
+    historical = (M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID, M7_DEV_SCHEMA_ID, M7_R3_DEV_SCHEMA_ID) + GOVERNED_SCHEMA_IDS
+    return m4c.HISTORICAL_METHOD_SET if schema_id in historical else m4c.METHOD_SET
 
 
 def rule_set_of(schema_id: str) -> str:
     """The eligibility rule set a development schema is evaluated with: a stored snapshot is verified with its own."""
+    if schema_id in (M7_R3_DEV_SCHEMA_ID, PRODUCTION_SCHEMA_ID):
+        return m4e_rules.RULE_SET_4
+    if schema_id in (M7_DEV_SCHEMA_ID, M7_PROPOSED_SCHEMA_ID):
+        return m4e_rules.RULE_SET_3
     return m4e_rules.RULE_SET_2 if schema_id == M6_R2_DEV_SCHEMA_ID else m4e_rules.RULE_SET
 
 
@@ -133,13 +147,61 @@ def init_dev_database(path: Path, *, production_output_dir: Path = DEFAULT_OUTPU
     return path
 
 
+def database_kind(path: Path) -> str | None:
+    """"development", "production", "rehearsal", or None for a directory that is none of them."""
+    path = Path(path)
+    governed = path / GOVERNED_MARKER
+    if governed.is_file():
+        try:
+            kind = json.loads(governed.read_text(encoding="utf-8"))["kind"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise DevStoreError(str(path), [f"{GOVERNED_MARKER} is unreadable ({exc})"]) from exc
+        if kind not in GOVERNED_KINDS or (path / DEV_MARKER).exists():
+            raise DevStoreError(str(path), [f"{GOVERNED_MARKER}: kind {kind!r} is not valid for this directory"])
+        return kind
+    return "development" if (path / DEV_MARKER).is_file() else None
+
+
+def init_governed_database(path: Path, kind: str, *, production_output_dir: Path = DEFAULT_OUTPUT_DIR) -> Path:
+    """An empty directory marked as a governed database (proposed production schema). ``rehearsal`` is for trials with copies
+    and synthetic authority; ``production`` refuses synthetic identities and synthetic sources."""
+    path, prod = _resolve(Path(path)), _resolve(Path(production_output_dir))
+    if kind not in GOVERNED_KINDS:
+        raise DevStoreError(str(path), [f"unknown database kind {kind!r} ({', '.join(GOVERNED_KINDS)})"])
+    if _is_within(path, prod) or _is_within(prod, path):
+        raise DevStoreError(str(path), [f"refusing to place a governed database in or around the production output "
+                                        f"directory {prod}: the schema-3 database is never written by it"])
+    if path.exists() and any(path.iterdir()):
+        if database_kind(path) != kind:
+            raise DevStoreError(str(path), [f"directory is not empty and is not a {kind} governed database"])
+        return path
+    path.mkdir(parents=True, exist_ok=True)
+    (path / GOVERNED_MARKER).write_text(json.dumps({"schema_id": PRODUCTION_SCHEMA_ID, "kind": kind}, indent=1),
+                                        encoding="utf-8")
+    return path
+
+
 def _require_dev(path: Path, production_output_dir: Path = DEFAULT_OUTPUT_DIR) -> Path:
+    """A development or governed database directory (never the schema-3 production directory)."""
     path = _resolve(Path(path))
     if _is_within(path, _resolve(Path(production_output_dir))):
         raise DevStoreError(str(path), ["this is the production output directory"])
-    if not (path / DEV_MARKER).is_file():
+    if database_kind(path) is None:
         raise DevStoreError(str(path), [f"not a development database (missing {DEV_MARKER}); use init_dev_database"])
     return path
+
+
+def synthetic_problems(st: GovernanceState, dataset: dict[str, list[dict[str, Any]]]) -> list[str]:
+    """Why this evidence or governance must never enter a production database (empty: no synthetic marker)."""
+    problems = []
+    people = sorted(p.person_id for p in st.registry.persons.values() if p.synthetic)
+    if people:
+        problems.append(f"the governance state holds synthetic identities: {', '.join(people[:5])}")
+    paths = sorted({r["relative_path"] for r in dataset.get("source_paths", [])
+                    if SYNTHETIC_PATH_MARK in r["relative_path"].casefold()})
+    if paths:
+        problems.append(f"{len(paths)} source path(s) are marked synthetic, e.g. {paths[0]}")
+    return problems
 
 
 # --------------------------------------------------------------------------- #
@@ -261,11 +323,11 @@ def validate_snapshot(base: Path, snapshot_id: str, *, deep: bool = True,
     if problems:
         raise DevStoreError(str(base), problems)
     schema_id = man["schema_version"]
-    if schema_id not in SUPPORTED_DEV_SCHEMAS or man["schema_status"] != "development":
+    if schema_id not in READABLE_SCHEMAS or man["schema_status"] != sh.definition(schema_id).status:
         why = (" (superseded review candidate; its rule set is no longer implemented)"
                if schema_id in SUPERSEDED_M4C_SCHEMA_IDS + SUPERSEDED_M4D_SCHEMA_IDS else "")
         raise DevStoreError(str(base), [f"schema {schema_id!r} ({man['schema_status']}) is not a development schema "
-                                        f"this code reads ({', '.join(SUPPORTED_DEV_SCHEMAS)}){why}"])
+                                        f"this code reads ({', '.join(READABLE_SCHEMAS)}){why}"])
     defn = sh.definition(schema_id)
     if man["schema_definition_sha256"] != defn.sha256:
         raise DevStoreError(str(base), ["snapshot was written under a different definition of the same development "
@@ -424,13 +486,22 @@ def snapshot_path(dev_dir: Path, sid: str) -> Path:
 
 def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: GovernanceState, run_id: str, *,
             unpin: bool = False, production_output_dir: Path = DEFAULT_OUTPUT_DIR,
-            schema_id: str = DEV_SCHEMA_ID) -> DevPublishResult:
+            schema_id: str | None = None) -> DevPublishResult:
     """Publish ``dataset`` (its 16 schema-3 tables; anything else in it is ignored) with governance state ``st``.
     The M4C and M4D tables are computed here from those tables (and the governance state), never taken from the
     caller."""
-    if schema_id not in SUPPORTED_DEV_SCHEMAS:
+    if schema_id is not None and schema_id not in READABLE_SCHEMAS:
         raise DevStoreError(str(dev_dir), [f"unknown development schema {schema_id!r}"])
     dev_dir = _require_dev(dev_dir, production_output_dir)
+    kind = database_kind(dev_dir)
+    allowed = SUPPORTED_DEV_SCHEMAS if kind == "development" else (PRODUCTION_SCHEMA_ID,)
+    schema_id = schema_id or (DEV_SCHEMA_ID if kind == "development" else PRODUCTION_SCHEMA_ID)
+    if schema_id not in allowed:
+        raise DevStoreError(str(dev_dir), [f"schema {schema_id!r} cannot be written to a {kind} database"])
+    if kind == "production":
+        refused = synthetic_problems(st, dataset)
+        if refused:
+            raise DevStoreError(str(dev_dir), ["a production database never holds synthetic material"] + refused)
     pointer = read_pointer(dev_dir)
     if pointer is not None:
         validate_snapshot(snapshot_path(dev_dir, pointer["snapshot_id"]), pointer["snapshot_id"])
@@ -441,6 +512,7 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
     base_tables = {n: [dict(r) for r in dataset.get(n, [])] for n in _base_names()}
     if all(n in defn.tables for n in M4E_TABLE_NAMES):                 # evidence inputs (empty unless supplied)
         base_tables.update({n: [dict(r) for r in dataset.get(n, [])] for n in M4E_INPUT})
+    base_tables.update({n: [dict(r) for r in dataset.get(n, [])] for n in M7_INPUT_TABLE_NAMES if n in defn.tables})
     if all(n in defn.tables for n in M4C_TABLE_NAMES):
         base_tables.update(m4c.build(base_tables, method_set_of(schema_id)))
     identity = all(n in defn.tables for n in M4D_TABLE_NAMES)
@@ -476,7 +548,7 @@ def publish(dev_dir: Path, dataset: dict[str, list[dict[str, Any]]], st: Governa
             for n, t in defn.tables.items():
                 pq.write_table(sh.to_arrow(t, tables[n]), tmp / f"{n}.parquet", compression="zstd")
             (tmp / "manifest.json").write_text(json.dumps({
-                "snapshot_id": sid, "schema_version": schema_id, "schema_status": "development",
+                "snapshot_id": sid, "schema_version": schema_id, "schema_status": defn.status,
                 "schema_definition_sha256": defn.sha256, "row_counts": {n: len(tables[n]) for n in defn.tables},
                 "table_hashes": hashes, "governance": governance}, indent=2), encoding="utf-8")
             validate_snapshot(tmp, sid)

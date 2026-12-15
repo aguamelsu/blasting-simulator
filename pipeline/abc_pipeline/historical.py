@@ -15,6 +15,7 @@ from typing import Any
 
 from . import units
 from .extractors.common import Extraction
+from .extractors import prediction_transcription as transcription
 from .measurement import quantities as Q
 
 M6_DEV_SCHEMA_ID = "4.dev-m6.1"
@@ -69,6 +70,37 @@ def register_rows(source_id: str, extraction: Extraction) -> tuple[list[dict[str
                                        f"{f['date_original']}; column as headed: {pred['header']}. The register names "
                                        "no receiver; a value on the same row is a candidate counterpart only, never a "
                                        "pairing.")})
+    return rows, predictions
+
+
+def transcription_rows(source_id: str, extraction: Extraction) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(``prediction_transcriptions`` rows, ``predictions`` rows) of one manual transcription. The evidence of a
+    prediction is the DOCUMENT it was read from; the transcription file is its provenance. Quantity, independence,
+    event and receiver stay unestablished."""
+    rows, predictions = [], []
+    for record in extraction.records:
+        key = f"{source_id}|{record['index']}"
+        pid = transcription.PREDICTION_PREFIX + hashlib.sha1(key.encode("utf-8")).hexdigest()[:24]
+        rows.append({
+            "transcription_id": "trn1_" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:24], "prediction_id": pid,
+            "document_source_id": record["document_sha256"], "transcription_source_id": source_id,
+            "page": record["page"], "image_locator": record["image"], "value_original": record["value"],
+            "unit_label": record["unit"], "quantity_label": record["quantity_label"],
+            "component_label": record["component_label"], "location_label": record["location_label"],
+            "transcribed_by": record["transcribed_by"], "transcribed_on": record["transcribed_on"],
+            "interpretation_note": record["note"], "verification_status": "unverified"})
+        described = ", ".join(f"{label} {record[k]}" for k, label in (
+            ("location_label", "location"), ("component_label", "component"), ("quantity_label", "quantity label"))
+            if record[k]) or "no label transcribed"
+        predictions.append({
+            "prediction_id": pid,
+            "prediction_origin": "supplier_independent" if record["provider_label"] else "unidentified",
+            "provider_label": record["provider_label"], "independence_status": "not_documented",
+            "source_id": record["document_sha256"], "event_id": None,
+            "locator": f"pdf:p{record['page']}:{record['image']}", "quantity_id": None,
+            "value_text": record["value"], "value_original_f64": transcription.number(record["value"]),
+            "unit_original": record["unit"],
+            "target_description": f"transcribed by hand from an image ({described}); unverified"})
     return rows, predictions
 
 

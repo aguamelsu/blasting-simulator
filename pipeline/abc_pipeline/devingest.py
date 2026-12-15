@@ -35,6 +35,7 @@ from . import __version__, devstore, extract, fsretry, schema_history as sh, sto
 from .config import Config
 from .discovery import ScanResult, scan_raw_root
 from .eligibility.tables import INPUT_TABLE_NAMES as M4E_INPUT
+from .release import M7_INPUT_TABLE_NAMES, PRODUCTION_SCHEMA_ID
 from .equivalence import table_changes
 from .filechecks import FileChecks, snapshot_references
 from .governance import GovernanceStore
@@ -141,7 +142,22 @@ class IngestReport:
 # State access
 # --------------------------------------------------------------------------- #
 def _base_input_names() -> tuple[str, ...]:
-    return tuple(sh.definition("3").tables) + tuple(M4E_INPUT)
+    return tuple(sh.definition("3").tables) + tuple(M4E_INPUT) + M7_INPUT_TABLE_NAMES
+
+
+# a file of this name in a source directory declares its whole content fictional
+SYNTHETIC_MARKER = "SYNTHETIC_DATA.txt"
+
+
+def refuse_synthetic_sources(cfg: Config, database: Path) -> None:
+    """A production database never ingests a directory that declares itself fictional."""
+    if devstore.database_kind(database) != "production":
+        return
+    for directory in (cfg.raw_dir, cfg.register_dir):
+        found = next(directory.rglob(SYNTHETIC_MARKER), None) if directory is not None else None
+        if found is not None:
+            raise IngestError(f"{found.parent} is marked synthetic ({SYNTHETIC_MARKER}): it is never ingested into a "
+                              "production database. Nothing was changed.")
 
 
 def load_dev_state(dev_dir: Path) -> tuple[dict[str, list[dict[str, Any]]] | None, dict[str, Any] | None,
@@ -238,7 +254,9 @@ def run(cfg: Config, *, dev_dir: Path, dry_run: bool = False, selection: syncpla
         _body(cfg, dev_dir, rep, True, selection, now, None)
     else:
         gov = _governance(cfg, governance_store)           # fail before any write
-        devstore.init_dev_database(dev_dir)
+        if devstore.database_kind(dev_dir) is None:
+            devstore.init_dev_database(dev_dir)
+        refuse_synthetic_sources(cfg, dev_dir)
         setup_logging(cfg.log_level, dev_dir / "logs")
         record: dict[str, Any] = {"run_id": rep.run_id, "started_utc": now.isoformat(), "pipeline_version": __version__,
                                   "raw_dir": str(cfg.raw_dir), "status": "failed", "mode": "dev-ingest"}
@@ -265,7 +283,7 @@ def run(cfg: Config, *, dev_dir: Path, dry_run: bool = False, selection: syncpla
 
 def _body(cfg: Config, dev_dir: Path, rep: IngestReport, dry: bool, selection: syncplan.Selection, now: dt.datetime,
           gov: GovernanceStore | None) -> None:
-    marker_ok = (dev_dir / store.DEV_MARKER).is_file()
+    marker_ok = devstore.database_kind(dev_dir) is not None
     if dry and not marker_ok and dev_dir.exists() and any(dev_dir.iterdir()):
         raise IngestError(f"{dev_dir} exists but is not a development database; nothing was changed.")
     prior, full, _pointer = load_dev_state(dev_dir) if marker_ok else (None, None, None)
@@ -299,7 +317,9 @@ def _body(cfg: Config, dev_dir: Path, rep: IngestReport, dry: bool, selection: s
     run_id = rep.run_id
     fsretry.COUNTERS.reset()
     waveforms.COUNTERS.update(written=0, reused=0)
-    built = build_dataset(cfg, dev_dir, prior, scan, run_id, now, plan.forced, checks, devstore.DEV_SCHEMA_ID)
+    schema_id = (devstore.DEV_SCHEMA_ID if devstore.database_kind(dev_dir) == "development"
+                 else PRODUCTION_SCHEMA_ID)
+    built = build_dataset(cfg, dev_dir, prior, scan, run_id, now, plan.forced, checks, schema_id)
     rep.timings.update({k: v for k, v in built.timings.items() if k != "registry_merge"})
     ex = dict(built.extraction)
     ex["parse_failures"] = len(built.failures)
@@ -318,7 +338,7 @@ def _body(cfg: Config, dev_dir: Path, rep: IngestReport, dry: bool, selection: s
     rep.timings["publication"] = time.monotonic() - t
     rep.publication = {"outcome": "published" if result.changed else "unchanged - nothing published",
                        "snapshot_id": result.snapshot_id, "previous_snapshot_id": result.previous_snapshot_id,
-                       "schema": devstore.DEV_SCHEMA_ID}
+                       "schema": schema_id}
     rep.evidence_changes = table_changes(prior, built.tables, EVIDENCE_TABLES) if prior is not None else {}
     new_tables = result.tables or {}
     before_stale, now_stale = _stale(full), _stale(new_tables)
@@ -337,7 +357,7 @@ def _body(cfg: Config, dev_dir: Path, rep: IngestReport, dry: bool, selection: s
 def status(dev_dir: Path) -> list[str]:
     """Ingestion state of a development database without touching the raw directory (read-only)."""
     dev_dir = Path(dev_dir)
-    if not (dev_dir / store.DEV_MARKER).is_file():
+    if devstore.database_kind(dev_dir) is None:
         return [f"{dev_dir}: not a development database (nothing ingested yet)"]
     prior, full, pointer = load_dev_state(dev_dir)
     if prior is None:

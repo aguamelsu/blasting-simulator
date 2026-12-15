@@ -1,10 +1,16 @@
-﻿"""Command line interface.
+"""Command line interface.
 
     python -m abc_pipeline ingest  [--raw-dir DIR] [--output-dir DIR] [options]
     python -m abc_pipeline ingest  --dev-dir DIR [--dry-run] [--reprocess SELECTOR ...]   (M5 development ingestion)
     python -m abc_pipeline status  --dev-dir DIR
     python -m abc_pipeline inspect [--table NAME] [--limit N]
     python -m abc_pipeline schema  [--markdown]
+    python -m abc_pipeline migrate --database DIR --kind rehearsal|production [--confirm TEXT]        (M7)
+    python -m abc_pipeline backup  create|verify|restore ...                                          (M7)
+    python -m abc_pipeline accept  --database DIR --manifest FILE                                      (M7)
+
+``ingest``, ``status``, ``verify`` and ``assess`` work on a development database (``--dev-dir``) or on the governed
+database (``--database`` / ``database_dir``); without either, ``ingest`` and ``verify`` use the schema-3 database.
 """
 
 from __future__ import annotations
@@ -12,9 +18,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Sequence
 
+from . import devstore
 from .config import ConfigError, load_config
 from .fsretry import PublicationError
 from .ingest import IngestError, run_ingest
@@ -28,6 +36,8 @@ def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--output-dir", help="Output directory (env ABC_PIPELINE_OUTPUT_DIR)")
     p.add_argument("--log-level", help="DEBUG, INFO, WARNING or ERROR")
     p.add_argument("--dev-dir", help="Isolated DEVELOPMENT database directory (env ABC_PIPELINE_DEV_DIR)")
+    p.add_argument("--database", dest="database_dir",
+                   help="Governed database directory (env ABC_PIPELINE_DATABASE_DIR)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -81,6 +91,22 @@ def build_parser() -> argparse.ArgumentParser:
     ass.add_argument("--out", required=True, help="Directory for population_assessment.json and .md, and their "
                                                   "counts-only *_aggregate companions")
 
+    mig = sub.add_parser("migrate", help="Create a governed database of the proposed production schema beside the schema-3 one "
+                                         "(--output-dir is read, never written)")
+    _add_common(mig)
+    mig.add_argument("--kind", required=True, choices=["rehearsal", "production"])
+    mig.add_argument("--confirm", default="", help="Required for --kind production; see docs/M7_MIGRATION_PLAN.md")
+
+    bak = sub.add_parser("backup", help="Manifest-verified backup and restore of databases, sources, governance")
+    bak.add_argument("action", choices=["create", "verify", "restore"])
+    bak.add_argument("--part", action="append", default=[], metavar="LABEL=PATH", help="create: what to back up")
+    bak.add_argument("--path", help="verify / restore: the backup directory")
+    bak.add_argument("--out", help="create / restore: a new directory")
+
+    acc = sub.add_parser("accept", help="Compare a database with an expected-results manifest (read-only)")
+    _add_common(acc)
+    acc.add_argument("--manifest", required=True)
+
     sch = sub.add_parser("schema", help="Print the schema reference (Markdown)")
     sch.add_argument("--markdown", action="store_true", help=argparse.SUPPRESS)
     return parser
@@ -88,9 +114,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _cfg(args: argparse.Namespace):
     keys = ("profile", "raw_dir", "output_dir", "require_ready_marker", "ready_marker_name",
-            "settle_seconds", "allow_empty_root", "log_level", "dev_dir", "register_dir")
+            "settle_seconds", "allow_empty_root", "log_level", "dev_dir", "register_dir", "database_dir")
     cli = {k: getattr(args, k, None) for k in keys}
     return load_config(cli, config_file=args.config)
+
+
+def _operational_cfg(args: argparse.Namespace):
+    """The configuration with the database to work on in ``dev_dir``: an explicit --dev-dir, else the governed
+    database. A governed database is never created by naming it."""
+    if getattr(args, "dev_dir", None) and getattr(args, "database_dir", None):
+        raise ConfigError("give --dev-dir or --database, not both")
+    cfg = _cfg(args)
+    if cfg.database_dir is None or getattr(args, "dev_dir", None) or (cfg.dev_dir and not args.database_dir):
+        return cfg
+    if devstore.database_kind(cfg.database_dir) not in devstore.GOVERNED_KINDS:
+        raise IngestError(f"{cfg.database_dir} is not a governed database: create it with `migrate`")
+    return replace(cfg, dev_dir=cfg.database_dir)
 
 
 def _selection(specs: list[str]) -> Selection:
@@ -111,7 +150,7 @@ def _selection(specs: list[str]) -> Selection:
 def _cmd_ingest(args: argparse.Namespace) -> int:
     from . import devingest
 
-    cfg = _cfg(args)
+    cfg = _operational_cfg(args)
     selection = _selection(args.reprocess)
     if selection.active and cfg.dev_dir is None:
         raise IngestError("--reprocess needs a development database: give --dev-dir (or set dev_dir / "
@@ -141,17 +180,20 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
 
 
 def _cmd_assess(args: argparse.Namespace) -> int:
-    from . import assessment, devstore
+    from . import assessment
 
-    cfg = _cfg(args)
+    cfg = _operational_cfg(args)
     if cfg.dev_dir is None:
         raise IngestError("assess needs a development database: give --dev-dir (or set dev_dir / ABC_PIPELINE_DEV_DIR)")
     out, dev = Path(args.out).resolve(), Path(cfg.dev_dir).resolve()
     if out == dev or dev in out.parents:
         raise IngestError("--out must be outside the development database")
     info = devstore.inspect(cfg.dev_dir)
+    from .governance import GovernanceStore
+    governance = GovernanceStore(cfg.decisions_dir, cfg.governance_dir, witness_dirs=cfg.governance_witness_dirs)
     result = assessment.assess(info["tables"], {"snapshot_id": info["snapshot_id"],
-                                                "schema_version": info["manifest"]["schema_version"]})
+                                                "schema_version": info["manifest"]["schema_version"]},
+                               operational=assessment.research_access(cfg.dev_dir, governance))
     out.mkdir(parents=True, exist_ok=True)
     for name, text in (("population_assessment.json", json.dumps(result, indent=1, sort_keys=True, ensure_ascii=False)),
                        ("population_assessment.md", assessment.markdown(result)),
@@ -187,7 +229,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
 def _cmd_status(args: argparse.Namespace) -> int:
     from . import devingest
 
-    cfg = _cfg(args)
+    cfg = _operational_cfg(args)
     if cfg.dev_dir is None:
         raise IngestError("status needs a development database: give --dev-dir (or set dev_dir / ABC_PIPELINE_DEV_DIR)")
     for line in devingest.status(cfg.dev_dir):
@@ -208,7 +250,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     from .filechecks import FileChecks, snapshot_references
     from .store import SNAPSHOT_DIR, SnapshotIntegrityError, TMP_PREFIX, snapshot_path, validate_current, validate_snapshot
 
-    cfg = _cfg(args)
+    cfg = _operational_cfg(args)
     if cfg.dev_dir is not None:
         return _cmd_verify_dev(args, cfg.dev_dir)
     out = cfg.output_dir
@@ -271,6 +313,63 @@ def _cmd_governance(args: argparse.Namespace) -> int:
     return 0 if status["state"] in ("initialized", "uninitialized") else 3
 
 
+def _cmd_migrate(args: argparse.Namespace) -> int:
+    from .governance import GovernanceStore
+    from .migration import MigrationError, migrate_database
+
+    cfg = _cfg(args)
+    if cfg.database_dir is None:
+        raise IngestError("migrate needs the destination: --database DIR")
+    governance = GovernanceStore(cfg.decisions_dir, cfg.governance_dir, witness_dirs=cfg.governance_witness_dirs)
+    try:
+        record = migrate_database(cfg.output_dir, cfg.database_dir, governance, args.kind, confirm=args.confirm,
+                                  input_dirs=(cfg.raw_dir, cfg.register_dir))
+    except MigrationError as exc:
+        raise IngestError(str(exc)) from exc
+    print(f"migrated          : {record['migration']} ({record['kind']})")
+    print(f"source snapshot   : {record['source_snapshot_id']} (unchanged)")
+    print(f"target snapshot   : {record['target_snapshot_id']}")
+    print(f"preserved tables  : {record['preserved_tables']}; files copied: {record['files_copied']}")
+    return 0
+
+
+def _cmd_backup(args: argparse.Namespace) -> int:
+    from . import dbbackup
+
+    if args.action == "create":
+        parts = dict(p.split("=", 1) for p in args.part if "=" in p)
+        if not args.out or not parts or len(parts) != len(args.part):
+            raise ConfigError("backup create needs --out DIR and --part LABEL=PATH (labels distinct)")
+        print(dbbackup.create({k: Path(v) for k, v in parts.items()}, Path(args.out)))
+        return 0
+    if not args.path or (args.action == "restore" and not args.out):
+        raise ConfigError("backup verify needs --path DIR; restore needs --path DIR and --out DIR")
+    if args.action == "verify":
+        problems = dbbackup.verify(Path(args.path))
+        for line in problems or ["backup verified"]:
+            print(line)
+        return 3 if problems else 0
+    for label, path in dbbackup.restore(Path(args.path), Path(args.out)).items():
+        print(f"{label}: {path}")
+    return 0
+
+
+def _cmd_accept(args: argparse.Namespace) -> int:
+    from . import acceptance
+    from .governance import GovernanceStore
+
+    cfg = _operational_cfg(args)
+    if cfg.dev_dir is None:
+        raise IngestError("accept needs a database: --database DIR or --dev-dir DIR")
+    governance = GovernanceStore(cfg.decisions_dir, cfg.governance_dir, witness_dirs=cfg.governance_witness_dirs)
+    try:
+        report = acceptance.run(Path(args.manifest), cfg.dev_dir, governance=governance)
+    except acceptance.ManifestError as exc:
+        raise ConfigError(str(exc)) from exc
+    print(json.dumps(report, indent=1))
+    return 0 if report["failed"] == 0 else 3
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # accented file names must not crash the console
@@ -289,6 +388,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_status(args)
         if args.command == "governance":
             return _cmd_governance(args)
+        if args.command == "migrate":
+            return _cmd_migrate(args)
+        if args.command == "backup":
+            return _cmd_backup(args)
+        if args.command == "accept":
+            return _cmd_accept(args)
         sys.stdout.write(schema_markdown())
         return 0
     except (ConfigError, SelectionError) as exc:

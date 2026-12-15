@@ -1,4 +1,4 @@
-"""Population assessment of one development snapshot (M6): what evidence exists, what is established and what is not.
+"""Population assessment of one snapshot (M6, M7): what evidence exists, what is established and what is not.
 
 Everything is computed from the snapshot tables and their eligibility results; nothing is decided, converted or edited
 here. Every count names its grain, counts of different grains are never added together, and evidence whose file
@@ -20,6 +20,8 @@ from typing import Any, Iterable
 
 from .eligibility import currency as C
 from .eligibility import rules as R
+from .eligibility import validity as V
+from .eligibility.er4 import NOT_REPRESENTABLE, representable
 from .extractors import register_xlsx
 from .extractors.common import fold
 
@@ -60,7 +62,8 @@ class _Index:
         self.paths = C.source_currencies(t.get("source_paths", []))
         self.rule_set = next((r["rule_set"] for r in t.get("eligibility_rule_sets", [])
                               if r["rule_kind"] == "rule_set"), "er1")
-        self.reasons = R.REASONS_2 if self.rule_set == R.RULE_SET_2 else R.REASONS
+        self.reasons = {R.RULE_SET_2: R.REASONS_2, R.RULE_SET_3: R.REASONS_3,
+                        R.RULE_SET_4: R.REASONS_4}.get(self.rule_set, R.REASONS)
         in_events = {p["source_id"] for p in t.get("source_paths", []) if p["event_id"] is not None}
         self.historical = {p["source_id"] for p in t.get("source_paths", [])} - in_events    # belong to no event
         self.items = {i["item_id"]: i for i in t.get("measurement_characteristics", [])}
@@ -404,6 +407,131 @@ def _supplier(x: _Index) -> dict[str, Any]:
     }
 
 
+# what would have to be supplied for a blocked target; a reason not listed is answered by its own definition
+NEEDED = {
+    "unit_": "a primary record that states the unit, or an authorised human verification of it",
+    "quantity_definition": "a source that defines the physical quantity (component, maximum component or vector sum)",
+    "physical_validity": "an authorised engineering verification of the physical observation",
+    "event_association": "content that ties the record to the event, or an authorised verification of the association",
+    "recording_": "evidence that identifies the acquisition (serial, trigger time, waveform), or a human identity decision",
+    "deployment_": "evidence of which receiver deployment the recording belongs to, or an authorised selection",
+    "no_recording_for_deployment": "an instrument record of this deployment",
+    "no_established_recording": "an instrument record of this deployment with established identity and association",
+    "value_": "the original instrument record behind the stated value; the stated value itself is never corrected",
+    "target_value_invalid": "the original instrument record behind the stated value",
+    "component_": "the original instrument record with the complete set of components",
+    "competing_target": "an explanation of the contradicting values from the source of the record",
+    "multiple_distinct_numerical_values": "an authorised determination of which value applies (none is chosen here)",
+    "repeated_": "an explanation of the repeated or differing records; no selection rule is approved",
+    "distance_": "one documented distance definition with its unit for the deployment",
+    "geographic_": "documented coordinates with their reference, and an authorised verification",
+    "independence_": "a statement of how the prediction was produced and that it did not use the measurement",
+    "prediction_": "the supplier's definition of the predicted quantity, unit and provider",
+    "pairing_": "documentation that names which measurement the prediction belongs to, and a verification of it",
+    "no_measured_counterpart": "a qualified measurement for the predicted receiver and event",
+    "measured_counterpart": "qualification of the paired measurement (see the primary population)",
+    "sampling_rate": "the sampling rate from the recording instrument",
+    "amplitude_unit": "the amplitude unit of each channel from the instrument or its configuration",
+    "waveform_": "the instrument record that identifies the waveform and its deployment",
+    "evidence_": "confirmation of which file version is valid (a newer file is not assumed to correct an older one)",
+}
+
+
+def _needed(x: _Index, reason: str) -> str:
+    return next((text for prefix, text in NEEDED.items() if reason.startswith(prefix)),
+                x.reasons.get(reason, reason))
+
+
+def _evidence_needed(x: _Index, populations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for p in populations:
+        if p["rule_id"].startswith("pop.") or p["rule_id"] == "source_inventory":
+            continue
+        for r in p["reasons"]:
+            if r["status"] != "eligible" and r["role"] in BLOCKING_ROLES:
+                out.append({"population": p["rule_id"], "status": r["status"], "reason": r["reason"],
+                            "targets": r["targets"], "needed": _needed(x, r["reason"])})
+    return out
+
+
+def _value_status(x: _Index, item: dict[str, Any]) -> str:
+    """The validity of an item's value; a derived value is no better than its components."""
+    own = V.value_status(item)
+    parts = ([x.items[k] for k in json.loads(item["derived_from_json"]) if k in x.items]
+             if item["derived_from_json"] else [])
+    if own in (V.VALID, V.ZERO_UNCONFIRMED):
+        if any(_value_status(x, i) in V.INVALID | {V.NEGATIVE_UNDOCUMENTED, NOT_REPRESENTABLE, "invalid_component"} for i in parts):
+            return "invalid_component"
+        if x.rule_set == R.RULE_SET_4 and not all(representable(i) for i in [item, *parts]):
+            return NOT_REPRESENTABLE
+    return own
+
+
+def _value_validity(x: _Index) -> dict[str, Any]:
+    items = [i for i in x.items.values() if x.currency(i["source_id"]) == CURRENT]
+    status = {i["item_id"]: _value_status(x, i) for i in items}
+    by_quantity: dict[str, Counter] = defaultdict(Counter)
+    for i in items:
+        by_quantity[i["quantity_id"] or "undefined"][status[i["item_id"]]] += 1
+    return {
+        "grain": "measurement_item of current sources",
+        "current_by_status": _counts(status.values()),
+        "current_by_quantity": {q: dict(sorted(c.items())) for q, c in sorted(by_quantity.items())},
+    }
+
+
+def research_access(database: Any, governance: Any = None) -> dict[str, dict[str, Any]]:
+    """What validated research access serves today for every specification: a dataset state, or the refusal."""
+    from . import research
+
+    out = {}
+    for name in research.SPECS:
+        try:
+            ds = research.validated(database, name, governance=governance)
+            out[name] = {"state": ds.status, "rows": len(ds.rows)}
+        except research.ResearchError as exc:
+            out[name] = {"state": f"refused:{type(exc).__name__}", "rows": 0}
+    return out
+
+
+def _summary(x: _Index, physical: dict[str, Any], supplier: dict[str, Any], inventory: dict[str, Any],
+             operational: dict[str, Any] | str) -> list[dict[str, Any]]:
+    """One row per category, each at its own grain. Rows of different grains are never added or nested."""
+    items = [i for i in x.items.values() if x.currency(i["source_id"]) == CURRENT]
+    status = {i["item_id"]: _value_status(x, i) for i in items}
+
+    def eligible(rule: str) -> set[str]:
+        return {r["target_key"] for r in x.t["eligibility_results"] if r["rule_id"] == rule and r["status"] == "eligible"}
+
+    units, quantities = eligible("pop.established_units"), eligible("pop.established_quantity")
+    valid = [k for k, s in status.items() if s == V.VALID]
+    item = "measurement_item of current sources"
+    rows = [
+        ("source_inventory", "content identity of a registered source", inventory["content_identities"]),
+        ("documentary_assertions", item + " transcribed or stated, not derived",
+         sum(i["item_kind"] != "derived" for i in items)),
+        ("numerical_representations", item + " holding a number in any form",
+         sum(s != V.NO_VALUE for s in status.values())),
+        ("physically_valid_numbers", item + " whose number is valid for its quantity (not thereby observed)", len(valid)),
+        ("valid_numbers_with_established_unit", item, sum(k in units for k in valid)),
+        ("valid_numbers_with_established_quantity_and_unit", item, sum(k in units and k in quantities for k in valid)),
+        ("recordings_with_established_event_association", "candidate recording group",
+         physical["recordings_with_established_event_association"]),
+        ("established_recording_identities", "recording", physical["established_recordings"]),
+        ("recordings_with_established_deployment", "candidate recording group",
+         physical["recordings_with_established_deployment_association"]),
+        ("historically_qualified_primary_observations", "receiver_deployment",
+         sum(physical["qualified_primary_observations"].values())),
+        ("currently_qualified_primary_observations", "receiver_deployment",
+         physical["current_research_qualified_primary_observations"]),
+        ("operationally_validated_rows", "row of a validated dataset (primary_ppv)",
+         NOT_EVALUATED if operational == NOT_EVALUATED else operational.get("primary_ppv", {}).get("rows", 0)),
+        ("independent_supplier_predictions", "documented prediction with documented independence",
+         sum(n for k, n in supplier["current_independence"].items() if k != "not_documented")),
+    ]
+    return [{"category": c, "grain": g, "count": n} for c, g, n in rows]
+
+
 def _to_confirm(x: _Index, documentary: dict[str, Any], populations: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Open items only the responsible engineer can close, each with its grain and count."""
     sets: dict[str, set] = defaultdict(set)
@@ -476,23 +604,30 @@ def _to_confirm(x: _Index, documentary: dict[str, Any], populations: list[dict[s
     return out
 
 
-def assess(tables: dict[str, list[dict[str, Any]]], basis: dict[str, Any] | None = None) -> dict[str, Any]:
+def assess(tables: dict[str, list[dict[str, Any]]], basis: dict[str, Any] | None = None,
+           operational: dict[str, Any] | None = None) -> dict[str, Any]:
     """The assessment of one dataset (pure and independent of row order)."""
     x = _Index(tables)
     documentary = _documentary_rows(x)
     populations = _populations(x)
+    inventory, physical, supplier = _inventory(x), _physical(x), _supplier(x)
+    access = NOT_EVALUATED if operational is None else operational
     return {
         "basis": basis or {},
         "approval_status": f"development assessment; eligibility rules {x.rule_set} are unapproved and not "
                            "scientific approval of any observation",
         "rule_set": x.rule_set,
-        "source_inventory": _inventory(x),
+        "summary": _summary(x, physical, supplier, inventory, access),
+        "source_inventory": inventory,
+        "value_validity": _value_validity(x),
+        "operational": access,
+        "evidence_needed": _evidence_needed(x, populations),
         "documentary_rows": documentary,
         "vibration_entries": _vibration_entries(x),
         "measurement": _measurement(x),
         "measurement_funnel": _funnel(x),
-        "physical": _physical(x),
-        "supplier": _supplier(x),
+        "physical": physical,
+        "supplier": supplier,
         "populations": populations,
         "to_confirm": _to_confirm(x, documentary, populations),
         "limitations": list(LIMITATIONS),
@@ -515,12 +650,27 @@ def _facts(section: dict[str, Any], skip: tuple[str, ...] = ()) -> list[str]:
                    for k, v in section.items() if k not in skip], ["figure", "value"])
 
 
+def _sections_m7(a: dict[str, Any]) -> list[str]:
+    v, access = a["value_validity"], a["operational"]
+    return ["## Summary by category", "", "Each row has its own grain; rows are not added or nested.", "",
+            *_table(a["summary"], ["category", "grain", "count"]),
+            "## Value validity", "", v["grain"], "",
+            *_table([{"quantity": q, "statuses": json.dumps(s)} for q, s in v["current_by_quantity"].items()],
+                    ["quantity", "statuses"]),
+            "## Research access", "",
+            *(["not evaluated for this report", ""] if access == NOT_EVALUATED else
+              _table([{"specification": k, **s} for k, s in access.items()], ["specification", "state", "rows"])),
+            "## Evidence needed", "",
+            *_table(a["evidence_needed"], ["population", "status", "reason", "targets", "needed"])]
+
+
 def markdown(a: dict[str, Any]) -> str:
     d = a["documentary_rows"]
     lines = ["# Population assessment", "", a["approval_status"], "",
              "Counts of different grains are never added. Reason counts overlap. Retained and superseded evidence is "
              "shown apart from current evidence.", ""]
     lines += _facts(a["basis"]) if a["basis"] else []
+    lines += _sections_m7(a)
     lines += ["## Source inventory", "", *_facts(a["source_inventory"])]
     lines += ["## Documentary register rows", "", d["grain"], "",
               *_facts(d, ("grain", "by_source_and_worksheet", "by_period"))]
@@ -585,6 +735,10 @@ def aggregate(a: dict[str, Any]) -> dict[str, Any]:
         "rule_set": a["rule_set"],
         "schema_version": a["basis"].get("schema_version"),
         "approval_status": a["approval_status"],
+        "summary": a["summary"],
+        "value_validity": a["value_validity"],
+        "operational": a["operational"],
+        "evidence_needed": a["evidence_needed"],
         "source_inventory": a["source_inventory"],
         "vibration_entries": a["vibration_entries"],
         "documentary_rows": documentary,
@@ -603,6 +757,7 @@ def markdown_aggregate(a: dict[str, Any]) -> str:
     v = g["vibration_entries"]
     lines = ["# Population assessment (aggregate counts only)", "", g["approval_status"], "",
              f"Schema {g['schema_version']}, rule set {g['rule_set']}.", "",
+             *_sections_m7(g),
              "## Source inventory", "", *_facts(g["source_inventory"]),
              "## Vibration entries", "", v["grain"], "",
              *_table([{"entry": k, "row_assertions": v["row_assertions"].get(k, ""), "distinct_row_keys": n}

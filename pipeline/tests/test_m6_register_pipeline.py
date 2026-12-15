@@ -14,7 +14,7 @@ from abc_pipeline.ingest import IngestError, run_ingest
 from m5_fixtures import standard_event
 from m6_fixtures import RegisterEnv, ROWS_2023, ROWS_2025, register_bytes
 
-M6 = "4.dev-m6.2"                 # written by publish()
+M6 = "4.dev-m6.2"                 # the M6 R2 schema (publish() now writes M7)
 M6_R1 = "4.dev-m6.1"
 M4E = "4.dev-m4e.1"
 CM3 = "86a4e0c0f8bb2f087e1315acb7a1e9f1948488131df0c98cb1bb2c7a6967b008"   # recorded before M6 changed any code
@@ -56,7 +56,7 @@ def test_register_directory_must_be_separate(tmp_path, other):
 def test_register_rows_are_stored_without_creating_events_or_identities(tmp_path):
     env = ingested(tmp_path)
     t = env.tables
-    assert env.pointer()["schema_version"] == M6
+    assert env.pointer()["schema_version"] == devstore.DEV_SCHEMA_ID
     assert len(t["historical_measurements"]) == RECORD_ROWS
     assert t["events"] == [] and t["source_event_associations"] == []
     assert t["deployments"] == [] and t["recordings"] == [] and t["receiver_deployments"] == []
@@ -297,7 +297,7 @@ def test_the_r2_schema_adds_only_the_current_qualification_and_one_prediction_or
     from abc_pipeline.schema_history import freeze
     defn, old = sh.definition(M6), sh.definition(M6_R1)
     assert freeze.render(historical.definition_m6_2()) == (sh.HERE / "dev" / f"{M6}.json").read_bytes()
-    assert set(defn.tables) == set(old.tables) and devstore.DEV_SCHEMA_ID == M6
+    assert set(defn.tables) == set(old.tables)
     added = {n: set(t.column_names) - set(old.tables[n].column_names) for n, t in defn.tables.items()}
     assert {n: v for n, v in added.items() if v} == {
         "eligibility_results": {"evidence_currency", "current_research_status"}}
@@ -341,8 +341,10 @@ def test_the_successor_schema_changes_nothing_about_existing_evidence(tmp_path):
     before = devstore.inspect(env.dev, old.snapshot_id)["tables"]
     for name in ("measurement_characteristics", "comparisons", "recordings", "recording_evidence_links"):
         assert sorted(map(str, now[name])) == sorted(map(str, before[name])), name
-    # er2 renames results and adds the current qualification; the historical statuses of this evidence are the same
-    verdict = lambda t: sorted((r["rule_id"], r["target_key"], r["status"]) for r in t["eligibility_results"])  # noqa
+    # later rule sets rename results, add the current qualification and (er3) one inventory population; the historical
+    # statuses of this evidence, which holds no invalid value, are the same
+    verdict = lambda t: sorted((r["rule_id"], r["target_key"], r["status"])  # noqa: E731
+                               for r in t["eligibility_results"] if r["rule_id"] != "pop.value_assertions")
     assert verdict(now) == verdict(before)
     key = measurement_key(now["deployment_measurements"][0])
     for dimension in ("unit_verification", "measurement_validity_numerical"):
