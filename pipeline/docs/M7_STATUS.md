@@ -1,6 +1,8 @@
 # M7 status (2026-12-15, revision R3 independently accepted)
 
-> **Superseded for the current state by the top section of M7_CHECKPOINT.md (2026-12-15):** R4, its addendum and D-1 are implemented and verified on the branch `m7-r4-review` (uncommitted); target schema 6, rule set `er5`, comparison method set `cm5`, `instantel_pdf-5`; waiting for final operational authorization. The table below is the R3 status, kept as history.
+> **Current state (2026-12-16): released as `m7-release-1`, see `M7_RELEASE.md`. Production is not migrated.**
+>
+> **History, the state on 2026-12-15:** R4, its addendum and D-1 are implemented and verified on the branch `m7-r4-review` (uncommitted); target schema 6, rule set `er5`, comparison method set `cm5`, `instantel_pdf-5`; waiting for final operational authorization. The table below is the R3 status, kept as history.
 
 | Item | State |
 |---|---|

@@ -3,7 +3,10 @@
 ETL pipeline for industrial seismology data (blast events, seismograph reports, raw waveforms).
 Everything lives in `pipeline/`; the research notebooks in the repository root are untouched.
 
-**Status: Milestone 3 (NOMIS, engineering PDF / Excel / Word extraction and engineering asset
+**Release `m7-release-1` (2026-12-16): milestones M0-M7 are technically complete. See `docs/M7_RELEASE.md`.** The production
+store is still schema version 3; migrating it to schema 6 is a separate, not yet authorized step.
+
+**Milestone 3 (NOMIS, engineering PDF / Excel / Word extraction and engineering asset
 preservation; schema version 3).** On top of M1-M2 it adds: NOMIS PDF, engineering blast-report PDF,
 workbook (all worksheets) and Word extractors; embedded images and native engineering files preserved
 byte-for-byte as content-addressed assets (`engineering_assets` + `engineering_asset_occurrences`, view

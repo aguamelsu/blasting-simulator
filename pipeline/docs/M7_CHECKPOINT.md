@@ -1,6 +1,13 @@
-# M7 checkpoint and handoff (2026-12-15): CURRENT STATE
+# M7 released (2026-12-16)
 
-**Read this section first when resuming. It supersedes the status statements further down (R2/R3 notes, kept as history).**
+**Current state: `M7_RELEASE.md`.** M7 is committed, merged into `main` and tagged `m7-release-1`. Production is not migrated.
+Everything below describes the state before the release and is kept as history.
+
+---
+
+# M7 checkpoint and handoff (2026-12-15): state before the release
+
+**Superseded by the section above; it supersedes the R2/R3 notes further down.**
 It contains no confidential data and no personal details. The confidential rehearsal report, the production data and the real
 registers are **not** in Git or in the handoff archive (section 9).
 
