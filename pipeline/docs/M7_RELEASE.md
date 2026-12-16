@@ -40,6 +40,7 @@ organisational scientific authorization.
 | 24 challenge scenarios, C04/C17, supplemental C11/C12, positive controls (2026-12-15) | pass |
 | production-backup rehearsal on a restored copy (2026-12-15) | 14/14 |
 | migration procedure commands run as written, rehearsal kind (2026-12-16) | pass; same migration target as the rehearsal |
+| fresh clone of the release branch, no private data, line-ending conversion on (2026-12-16) | 1363 passed, 0 failed, 20 skipped |
 
 Reports: `M7_R4_*`, `M7_D1_CORRECTION.md`, `M7_MIGRATION_PLAN.md`. Confidential evidence, logs and archives stay on the owner's computer,
 outside Git.
@@ -57,8 +58,10 @@ git checkout m7-release-1                    # or stay on main
 py -3.15 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r pipeline\requirements.txt
 cd pipeline
-..\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider    # 1381 passed, 3 skipped without private data
+..\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider    # fresh clone: 1363 passed, 20 skipped
 ```
+
+The 20 skips are the tests that need private data (production database, event folders, registers or private expectations).
 
 Git carries code, tests, documentation and frozen schemas. It does **not** carry `pipeline/data`, `pipeline/raw_data`, the historical
 registers, governance, decisions, `pipeline.toml`, private test expectations or the rehearsal evidence; move what is needed by private
