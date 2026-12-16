@@ -65,6 +65,9 @@ class Extraction:
     assets: list[dict[str, Any]] = field(default_factory=list)         # embedded images / native files (metadata only)
     # Milestone 6: the rows of a historical register (one dict per record row; empty for every other document type)
     records: list[dict[str, Any]] = field(default_factory=list)
+    # M7 R4: structured diagnostics of a PARTIAL extraction (a recognizable document whose measurement evidence is
+    # incomplete): one dict per problem with ``code``, ``message``, ``locator``. Empty for a complete extraction.
+    diagnostics: list[dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)

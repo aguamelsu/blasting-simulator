@@ -1,3 +1,116 @@
+# M7 checkpoint and handoff (2026-12-15): CURRENT STATE
+
+**Read this section first when resuming. It supersedes the status statements further down (R2/R3 notes, kept as history).**
+It contains no confidential data and no personal details. The confidential rehearsal report, the production data and the real
+registers are **not** in Git or in the handoff archive (section 9).
+
+## 1. Where the work stands
+
+| Item | State |
+|---|---|
+| repository | the private remote `origin` (URL: `git remote -v`); project folder `simulador - voladura - proyecto`, code under `pipeline/` |
+| branch / commit | local branch `m7-r4-review`, **HEAD = `main` = `origin/main` = `origin/m7-review` = `769c7ef53dcb40f59582aedaed264790a78bb848`** (M7 R3). The branch has **no upstream and no commits of its own** |
+| uncommitted work | 34 modified tracked files + 20 untracked files (54 entries, plus this checkpoint file): all of M7 R4, the R4 addendum and D-1. **Nothing was committed, merged, tagged or pushed** |
+| production | schema 3, `pipeline/data/CURRENT.json` snapshot `52afa2fb49728ad2` (last written 2026-12-09), unchanged by every rehearsal; `pipeline/governance/` empty (no real governance ledger exists) |
+| status | R4 + addendum + D-1 implemented and verified; **waiting for final operational authorization** |
+
+## 2. What is implemented (all uncommitted)
+
+* **M7 R4** (corrective implementation, findings F-01..F-15 of the ten-event synthetic acceptance): rule set `er5` (`eligibility/er5.py`), schema `4.dev-m7.3` /
+  production `6` (`schema_history/dev/4.dev-m7.3.json`, `v6.json`), comparison method set `cm5`, component evidence from the printed geophone header, report-local maxima,
+  partial extraction (`PARTIAL_EXTRACTION`), register formula-column handling, waveform association gate (a circular amplitude match is not an association),
+  status semantics, `release.py` / `devstore.py` changes. Reports: `M7_R4_CHECKPOINT.md`, `M7_R4_IMPLEMENTATION_REPORT.md`, `M7_R4_STATUS_SEMANTICS.md`.
+* **R4 addendum** (IR4-01..04): extra PPV tokens, repeated headers / PPV rows, Sensor Check positional slots (`N/A Failed Passed` = Tran/Vert/Long),
+  dimensional and numerical validation; `instantel_pdf-4`, `cm5` definition text corrected. Reports: `M7_R4_ADDENDUM_CHECKPOINT.md`, `M7_R4_ADDENDUM_REPORT.md`.
+* **D-1** (`instantel_pdf-5`): the genuine Instantel report prints a check mark before each Sensor Check status; a closed list of check / cross marks directly before
+  a status word and consistent with it is formatting; everything else stays verbatim evidence; Frequency / Overswing rows are not normalised.
+  Report: `M7_D1_CORRECTION.md`. Tests: `test_m7_d1_status_markers.py` (33), fixture `marked_pdf.py`.
+* **Docs updated**: `M7_MIGRATION_PLAN.md` (operational text = schema 6 / `er5` / `cm5`; the schema-5 rehearsal kept as historical evidence; section 8 = production-backup
+  rehearsal), `M7_SYNTHETIC_ACCEPTANCE_SPEC.md`, `SCHEMA_HISTORY.md`, `M7_GOVERNANCE_GUIDE.md`, `M7_RESEARCH_ACCESS.md`, `M7_SCIENTIFIC_ELIGIBILITY.md`.
+
+## 3. Versions in force
+
+| Component | Version |
+|---|---|
+| production schema (proposed, approved by the reviewer) | `6`, `schema_definition_sha256` `e82136cb...eb16d`; frozen files `schema_history/v6.json`, `HASHES.json` |
+| development schema | `4.dev-m7.3`, hash `eed070fd...b9e5eb`. Earlier ids `4` (`v4.json`) and `5` (`v5.json`) are frozen and superseded |
+| eligibility rule set | `er5` (rules hash `87271ceef738a02c...`); `er4` (`dc8dfcaa...`) frozen |
+| comparison method sets | `cm5` (hash `d60017ceb9daf162...`, corrected definition), `cm4` (`88baaeff2ae3f461`), `cm3` (`86a4e0c0f8bb2f08`) |
+| extractors | `instantel_pdf-5`, `nomis_pdf-2`, `blast_report_pdf-2`, `register_xlsx-3`, `instantel_csv_stripped-1`, `docx_report-1`, `xlsx_report-1`, `prediction_transcription-1` |
+| migration confirmation text | `MIGRATE PRODUCTION SCHEMA 3 TO 6` (production kind only; never used so far) |
+| interpreter | CPython 3.15.1, packages pinned in `pipeline/requirements.txt` |
+
+## 4. Decisions already taken (do not reopen)
+
+* Reviewer approved: schema 6, `er5`, corrected `cm5`, `instantel_pdf-4` and the R4 corrective implementation, the existing governance architecture and the earlier scientific
+  restrictions. The owner authorized D-1 (`instantel_pdf-5`); the reviewer confirmed the check marks are in the original report (the synthetic corpus lacked them:
+  an acceptance-coverage limitation).
+* `er5` methodology; F-13 fail-closed validated access without approvals; a maximum PPV derived from the report alone (report-local) is for documentary or explicitly scoped
+  exploratory use and is conservatively excluded from qualified event-receiver research; **F-10 is deferred**.
+* No new infrastructure, simulation or predictive modelling; the next major milestone is scientific research (not started, not authorized).
+* Standing rules: no real governance initialisation and no real human decisions by the assistant; no operational approval of `er4` / `er5` analyses; no production
+  migration or `CURRENT` switch without a separate written authorization; never `git add .` or `-A`; confidential data and personal details never in Git or external services;
+  never generate the independent fictional corpus; never modify the independent corpus, oracle or reviewer manifests.
+
+## 5. Latest results (all on the final tree)
+
+| Check | Result |
+|---|---|
+| full suite (single process; the real-data tests ran with `ABC_PIPELINE_M6_REGISTER_DIR` pointing at read-only register copies) | **1384 passed, 0 failed, 0 skipped**. Without the private registers: 1381 passed, 3 skipped (all in `test_m6_real_data.py`) |
+| reviewer baseline manifest (111 checks, fresh synthetic governance, no decisions) | 111 / 111 |
+| reviewer post-approval manifest (all eight specifications approved, no decisions) | 5 / 5 |
+| original R3 manifest (unmodified) | 29 / 30 (reviewer's own F-03 hypothesis defect, expected) |
+| 24 challenge scenarios, C04 / C17, supplemental C11x / C12x (4), positive controls, incremental changes | all pass |
+| production-backup rehearsal (read-only backup of snapshot `52afa2fb49728ad2`, restored copy, `--kind rehearsal`) | first run 13/14 (found D-1); **repeat with `instantel_pdf-5`: 14/14** |
+| live production | byte-identical (81 database + 6 raw files) after every run |
+
+## 6. Outstanding (nothing technical is open)
+
+1. **Final operational authorization** from the owner (waiting): (a) Git integration, (b) production migration.
+2. Git integration plan (not executed): two commits on `m7-r4-review`, fast-forward merge into `main`, annotated tag `m7-release-1`, push only after written authorization.
+3. Production gates: real governance ledger with real people; organisational acceptance of schema 6 / `er5` / `cm5`; written production authorization naming source, destination
+   and backup; no ingestion running; destination on a local disk outside cloud sync. After the production ingestion a person reviews `evidence changes`.
+4. Verification of scientific evidence by authorised people is a separate, later activity: today 0 validated primary-PPV rows exist and none may be invented.
+5. Known, accepted limitations: only one real Instantel layout has been seen (check real reports whenever a parser changes); the independent comparator `compare_truth.py`
+   has a hard-coded `er4` label (1 expected fail); the first-R4 evidence snapshot `83e3318bb6c61229` is unreadable by corrected code (never approved or released).
+
+## 7. Resume (new computer)
+
+```powershell
+# 1. code (history only; confidential data is not in the handoff)
+git clone <origin URL> "simulador - voladura - proyecto"
+cd "simulador - voladura - proyecto"
+git switch -c m7-r4-review 769c7ef53dcb40f59582aedaed264790a78bb848
+
+# 2. restore the uncommitted work from the handoff archive (extracted to $H)
+Copy-Item "$H\uncommitted\overlay\*" . -Recurse -Force
+powershell -File "$H\verify_overlay.ps1" -Handoff $H -Repo .          # hashes of the changed files + git status must match
+
+# 3. environment
+py -3.15 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r pipeline\requirements.txt
+
+# 4. verify
+cd pipeline
+..\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider      # expect 1381 passed, 3 skipped without private data
+```
+
+The fallback patch route, the complete commands and the continuation prompt are in the handoff archive (`RESUME_COMMANDS.md`, `CONTINUATION_PROMPT.md`).
+
+## 8. Where each result lives
+
+Per-step reports: `M7_R4_*`, `M7_D1_CORRECTION.md`. Migration procedure and rehearsal summary: `M7_MIGRATION_PLAN.md`. Test logs and acceptance evidence: handoff archive
+`verification/` (non-confidential). Reviewer artifacts: handoff `acceptance_artifacts/` and the separate synthetic dataset archive.
+
+## 9. Not in Git and not in the handoff archive (transfer separately only if needed, by private means)
+
+`pipeline/data/` (production snapshots), `pipeline/raw_data/`, the historical register workbooks, `pipeline/tests/private/` and any `real_expectations.json`, `pipeline/governance/`,
+`pipeline/decisions/`, `pipeline.toml`, the confidential rehearsal folders and reports, the earlier review ZIPs. Without them the private integration tests skip, which is expected.
+
+---
+
+# Earlier checkpoint notes (R2 / R3), kept as history
+
 # M7 — implementation plan and continuation notes
 
 Spec: the M7 instruction ("Final Scientific Qualification, Validated Research Access and Production Acceptance").

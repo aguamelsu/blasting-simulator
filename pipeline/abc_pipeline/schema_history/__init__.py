@@ -30,7 +30,7 @@ import pyarrow as pa
 
 HERE = Path(__file__).resolve().parent
 PRODUCTION_IDS = ("1", "2", "3")
-PROPOSED_IDS = ("4", "5")     # proposed production schemas (governed databases only, devstore); 5 supersedes 4
+PROPOSED_IDS = ("4", "5", "6")     # proposed production schemas (governed databases only, devstore); 6 supersedes 5 and 4
 DTYPES = {
     "string": pa.string(), "int32": pa.int32(), "int64": pa.int64(), "float64": pa.float64(), "bool": pa.bool_(),
     "date": pa.date32(), "timestamp": pa.timestamp("us", tz="UTC"),

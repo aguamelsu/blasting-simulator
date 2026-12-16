@@ -27,7 +27,7 @@ def assessed(tmp_path, value: str):
 
 def test_an_invalid_representation_is_counted_as_a_representation_and_never_as_a_valid_measurement(tmp_path):
     a, _db, _store = assessed(tmp_path, "-0.3")
-    assert a["rule_set"] == "er4"
+    assert a["rule_set"] == "er5"
     assert of(a, "documentary_assertions")["count"] == 1 and of(a, "numerical_representations")["count"] == 1
     assert of(a, "physically_valid_numbers")["count"] == 0
     assert a["value_validity"]["current_by_status"] == {"negative_magnitude": 1}

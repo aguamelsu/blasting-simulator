@@ -234,7 +234,9 @@ def test_a_valid_derived_maximum_qualifies(tmp_path, store):
 def test_a_derived_maximum_with_a_negative_component_never_qualifies(tmp_path, store, values):
     b, dep = derived(values)
     r = primary_of(tmp_path, store, b, dep, verify_primary)
-    assert (r["status"], "target_value_invalid" in codes(r)) == ("ineligible", True), codes(r)
+    # cm5 (M7 R4 addendum) withholds the derivation altogether: the invalid component is the reason; the frozen cm3/cm4
+    # behaviour (a derived maximum that eligibility then rejects as target_value_invalid) is covered in test_m7_r4_addendum
+    assert r["status"] == "ineligible" and {"target_value_invalid", "component_value_invalid"} & set(codes(r)), codes(r)
 
 
 @pytest.mark.parametrize("value", ["nan", "inf"])

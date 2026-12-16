@@ -44,7 +44,7 @@ def test_an_approved_specification_serves_the_qualified_observation_with_its_pro
     m = ds.metadata
     assert ds.status == "ok" and m["mode"] == "validated"
     assert m["operational_status"].startswith("non_operational") and "synthetic" in m["operational_status"]
-    assert (m["schema_version"], m["rule_set"], m["grain"]) == ("4.dev-m7.2", "er4", "receiver_deployment")
+    assert (m["schema_version"], m["rule_set"], m["grain"]) == ("4.dev-m7.3", "er5", "receiver_deployment")
     assert m["spec_sha256"] == PRIMARY.sha256 and m["n_included"] == 1 and len(m["dataset_sha256"]) == 64
     for field in ("snapshot_id", "rules_sha256", "evidence_fingerprint", "governance", "approval", "disclosures",
                   "canonical_units", "reason_code_counts", "parameters", "generated_at_utc"):
@@ -291,8 +291,8 @@ def check_provenance(ds, spec, database, store):
     m = ds.metadata
     assert ds.status == "ok" and m["mode"] == "validated" and m["operational_status"].startswith("non_operational")
     assert m["snapshot_id"] == devstore.read_pointer(database)["snapshot_id"]
-    assert (m["schema_version"], m["rule_set"], m["grain"]) == (devstore.DEV_SCHEMA_ID, "er4", spec.grain)
-    assert m["rules_sha256"] == research.specs.R.rules_sha256("er4") and m["spec_sha256"] == spec.sha256
+    assert (m["schema_version"], m["rule_set"], m["grain"]) == (devstore.DEV_SCHEMA_ID, "er5", spec.grain)
+    assert m["rules_sha256"] == research.specs.R.rules_sha256("er5") and m["spec_sha256"] == spec.sha256
     assert m["canonical_units"] == ({spec.quantity: spec.canonical_unit} if spec.quantity else {})
     state = store.read_state()
     assert m["governance"]["decisions_seq"] == state.decisions.records[-1]["seq"]

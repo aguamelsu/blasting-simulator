@@ -1,20 +1,27 @@
-# M7 production migration plan: schema 3 to proposed schema 5
+# M7 production migration plan: schema 3 to schema 6 (rule set er5, comparison method set cm5)
 
-**Not authorized and not executed.** This describes the procedure; production migration needs its own written approval.
-It was rehearsed on a copy (section 7).
+> **Current operational instructions: schema 6, rule set `er5`, comparison method set `cm5` (corrected definition,
+> hash prefix `d60017ceb9daf162`), `instantel_pdf-5` or later.** The independent reviewer approved these on 2026-12-15
+> (M7 R4, its addendum and the D-1 correction). Schema 6 (`v6.json`, development id `4.dev-m7.3`) has the tables of schema 5; only the
+> pattern of `eligibility_results.result_id` changes (`er5_...`). Schema 5 (`v5.json`) and `er4` are frozen unchanged and
+> superseded; schema 4 likewise. Section 7 keeps the **schema 5 rehearsal of the R3 code as historical evidence**,
+> unchanged. Section 8 holds the schema 3 -> 6 rehearsal on a backup copy of the production database.
+
+**Not authorized and not executed on production.** This describes the procedure; production migration needs its own
+written approval. It was rehearsed on a restored backup copy (sections 7 and 8).
 
 ## 1. Shape of the migration
 
 Side by side. The schema-3 database is **only read**; a new governed database is built in another directory and appears
 by one atomic rename after verification. Publication is one configuration setting (`database_dir`); rollback is removing
-it. Schema 5 has the tables of `4.dev-m7.2`; its frozen definition is `abc_pipeline/schema_history/v5.json` and it stays
-*proposed* until approved. It is the production schema proposed for final acceptance. The reviewed candidate `4`
-(`v4.json`) is frozen unchanged and superseded: rehearsal databases written with it stay readable and reproducible,
-and no new database is written with it.
+it. Schema 6 has the tables of `4.dev-m7.3`; its frozen definition is `abc_pipeline/schema_history/v6.json`
+(`schema_definition_sha256` `e82136cb2c9ee877...eb16d`). It is the production schema approved for final acceptance.
+The earlier candidates `4` (`v4.json`) and `5` (`v5.json`) are frozen unchanged and superseded: databases written with
+them stay readable and reproducible, and no new database is written with them.
 
 Carried unchanged: source identities, occurrences, assertions, original values and units, measurements, predictions,
 waveform content, engineering assets, extraction cache. Every schema-3 table must hash exactly as in the source
-manifest, or nothing is published. Added: derived tables (comparisons, identity, eligibility under `er4`, governance),
+manifest, or nothing is published. Added: derived tables (comparisons, identity, eligibility under `er5`, comparison methods `cm3`, `cm4` and `cm5`, governance),
 `migration_provenance.json` (source and target snapshot ids, table hashes, schema hash, governance state hash, files
 copied, code version, time). Historical schema-3 snapshots are **not** rewritten: they stay in the old directory, which
 is kept. Nothing unresolved becomes qualified.
@@ -27,7 +34,7 @@ is kept. Nothing unresolved becomes qualified.
 | P2 | Fictional-event acceptance exercise passed | reviewer |
 | P3 | M7 committed and tagged; the run uses exactly that commit | owner |
 | P4 | Real governance initialized with real people and grants (`M7_GOVERNANCE_GUIDE.md`); no `synthetic` identity | authorised organisation |
-| P5 | Schema 5 and eligibility rules `er4` accepted for production use | organisation |
+| P5 | Schema 6, eligibility rules `er5` and comparison method set `cm5` accepted for production use (reviewer approval 2026-12-15; the organisation's own acceptance is still needed) | organisation |
 | P6 | Written production migration authorization naming source, destination and backup locations | owner |
 | P7 | No ingestion running; synchronisation folders complete; destination on a local disk, outside any cloud-synced folder | operator |
 
@@ -59,12 +66,12 @@ From `pipeline/`:
 
 ```
 python -m abc_pipeline verify  --output-dir <SCHEMA3> --raw-dir <RAW>
-python -m abc_pipeline migrate --output-dir <SCHEMA3> --raw-dir <RAW> --database <NEW> --kind production --confirm "MIGRATE PRODUCTION SCHEMA 3 TO 5"
+python -m abc_pipeline migrate --output-dir <SCHEMA3> --raw-dir <RAW> --database <NEW> --kind production --confirm "MIGRATE PRODUCTION SCHEMA 3 TO 6"
 python -m abc_pipeline verify  --database <NEW>
 python -m abc_pipeline assess  --database <NEW> --out <REPORTS>
 ```
 
-Accept only if: `verify` reports `OK (schema 5, ...)` with all referenced files intact; the reported preserved table
+Accept only if: `verify` reports `OK (schema 6, ...)` with all referenced files intact; the reported preserved table
 count matches the source manifest; the assessment's counts agree with the schema-3 counts; no observation is qualified
 that no authorised person verified; a second migration into another empty directory gives the **same target snapshot
 id**.
@@ -80,9 +87,12 @@ or register directory.
    schema-3 database receives no further updates. Existing readers of schema 3 (`abc_pipeline.query`, `access`) keep
    reading the frozen old data; research moves to `abc_pipeline.research`.
 3. **First ingestion after publication** re-extracts sources whose cached extraction predates the M5 extraction profile.
-   In the rehearsal all six event files were re-extracted: no value changed; extractor version labels changed, one
-   reported as a changed interpretation (the M5 NOMIS extractor). Review the run report before accepting.
-4. It then adds the historical sources if `register_dir` is configured.
+   In the rehearsals all six event files were re-extracted under the final extractor versions (`instantel_pdf-5`,
+   `nomis_pdf-2`, `blast_report_pdf-2`): no value changed; extractor version labels changed; a changed interpretation is
+   reported per source. Review the run report (`evidence changes`, `eligibility` lines) before accepting: removed
+   assertions must be zero unless explained.
+4. It then adds the historical sources if `register_dir` is configured (new evidence: register rows and sheet cells,
+   historical measurements and predictions; none is qualified without verification).
 5. A second ingestion publishes nothing.
 
 Dry run first: `python -m abc_pipeline ingest --dry-run`.
@@ -105,7 +115,9 @@ diagnosis. Decisions recorded in the governance ledger are independent of the da
 Publication is final when: the operator records the snapshot id, the provenance file and the assessment with the
 authorization, takes a new backup including `<NEW>`, and keeps the pre-migration backup and the schema-3 directory.
 
-## 7. Rehearsal of the final R3 code (2026-12-15, copy of production, synthetic ledger without engineer or decisions)
+## 7. Historical evidence: rehearsal of the final R3 code against schema 5 (2026-12-15, copy of production, synthetic ledger without engineer or decisions)
+
+*Kept unchanged as historical evidence. Its destination (schema 5, `er4`) is superseded by schema 6 / `er5`.*
 
 Source: schema 3, snapshot `52afa2fb49728ad2`. Destination: **schema 5** (rule set `er4`), snapshot `859685c1e86bf93d`
 (kind `rehearsal`). Production confirmation text: `MIGRATE PRODUCTION SCHEMA 3 TO 5`. The R2 rehearsal (schema 4, snapshot
@@ -138,3 +150,44 @@ restores with the R3 code (private check, 6 governed databases of R2 verified).
 Not rehearsed: a `production`-kind migration (it needs real governance), restore on another computer, and future data
 volume. An interrupted migration or backup is tested with synthetic data (`tests/test_m7_migration.py`), not by killing a
 process.
+
+## 8. Rehearsal on a restored backup of the production database: schema 3 to schema 6 (M7 final release candidate)
+
+Authorised by the owner after the reviewer's approval of schema 6, `er5`, corrected `cm5` and `instantel_pdf-4`, then repeated with `instantel_pdf-5` (finding D-1, below). The live
+production database, raw folder and registers were only read; the migration ran on a restored copy with `--kind
+rehearsal`; the production confirmation text was never used. The detailed report, hashes and numbers are confidential
+and kept **outside Git** (local rehearsal folder named in the release report).
+
+| Check | Result |
+|---|---|
+| source snapshot / schema | `52afa2fb49728ad2`, schema 3 |
+| backup (database, raw, registers), verify, restore into a separate directory | passed; restored copy byte-identical to the source |
+| live production before and after (content hashes, sizes, modification times) | identical |
+| migration `--kind rehearsal` of the restored copy | schema 6, rule set `er5`, method sets `cm3`/`cm4`/`cm5`, 16 tables preserved, waveform, asset and extraction-cache files preserved |
+| second migration into another directory | same target snapshot id |
+| `--kind production` without the confirmation text | refused |
+| first incremental ingestion (final extractors, historical registers added) | published once; **no original assertion removed, no original measurement value changed, no eligibility status of a pre-existing result changed**; unchanged documents are extracted again because their extractor version changed, and the earlier version's evidence stays in its snapshot |
+| second unchanged ingestion | nothing published |
+| research | exploratory access works; validated access refused for all eight specifications (no approvals) |
+| post-migration backup, restore; rollback pin, refusal, unpin; removing `database_dir` | passed; schema-3 database unchanged |
+
+**Finding D-1 (resolved by `instantel_pdf-5`, see `M7_D1_CORRECTION.md`).** The first rehearsal (`instantel_pdf-4`) removed
+three original assertions (`sensor_check_result.Tran/Vert/Long`) of the real Instantel report and raised `PARTIAL_EXTRACTION`,
+because that report prints a check mark before each Sensor Check status and the strict positional rule counted the marks as
+extra tokens. `instantel_pdf-5` treats a closed list of check and cross marks, directly before a status word and consistent
+with it, as formatting; any other content stays verbatim evidence. **Repeat of the rehearsal from a fresh verified restore
+(same procedure, `instantel_pdf-5`): 14 of 14 checks passed.** The three Sensor Check assertions are preserved with identical
+field, value and locator; no original assertion was removed; no original measurement, derived maximum or eligibility outcome
+changed; the first rehearsal's evidence is kept as historical evidence (it showed the defect).
+
+### Production procedure (summary; exact commands in the release report)
+
+1. Preconditions P1 to P7; branch merged and tagged; `main` equals the verified commit; full test run recorded.
+2. Backup (section 3), verify, restore to a trial directory, verify the restored copy; record the hashes of the live
+   database before anything else.
+3. `migrate --kind production --confirm "MIGRATE PRODUCTION SCHEMA 3 TO 6"` into an empty local directory.
+4. `verify --database <NEW>`; second migration into another directory must give the same snapshot id.
+5. Set `database_dir`; `ingest --dry-run`; `ingest`; review `evidence changes`; a second `ingest` must publish nothing.
+6. Record snapshot ids and provenance; new backup including `<NEW>`; keep the schema-3 directory and the pre-migration
+   backup.
+7. Roll back by removing `database_dir` (section 6) if any check fails.

@@ -107,7 +107,35 @@ Also read when present: `Location:`, `Client:`, `Distance <n> f`, `User Name:`, 
 `GPS Location`, and a second page with `<Channel> - Dominant Frequency <n> Hz, Amplitude <n> in/s|psi`.
 
 A maximum component PPV is **derived** from a complete Tran/Vert/Long set of one recording; a report that prints only
-some components yields no maximum. A negative or non-finite component leaves no usable maximum.
+some components yields no maximum. A negative or non-finite component leaves no usable maximum. (R4) The components are
+documented either by the Sensor Check rows or, when the report has none, by the printed `ISEE Triaxial Geophone` header
+(distinct names from `Tran/Vert/Long/Transverse/Vertical/Longitudinal/Radial`; a header that contradicts the Sensor Check
+names, or appears twice, documents nothing). Sensor Check results stay separate quality information. A peak vector sum
+never stands in for the maximum component.
+
+Printed repetition (R4 addendum): identical repetitions of the geophone header or of a row count once and every occurrence
+is kept (locator `#2` ...); a header or PPV row that repeats with different content documents nothing: every occurrence is
+preserved verbatim, the diagnostic is `GEOPHONE_HEADER_CONFLICTING` / `PPV_ROW_CONFLICTING` and no component is derived.
+A PPV row with more values than printed channels is ambiguous when an extra value carries a velocity unit
+(`PPV_ROW_EXTRA_VALUES`: preserved verbatim, no measurement); other extra text is preserved (`PPV_ROW_EXTRA_TOKENS`) and the
+printed chart title is not measurement evidence. The Sensor Check row is positional: `Sensor Check N/A Failed Passed` is
+Tran=N/A, Vert=Failed, Long=Passed; a row that is not exactly one of Passed/Failed/N/A per channel is kept verbatim
+(`SENSOR_CHECK_ROW_MALFORMED`) and maps nothing; the same holds for the Frequency and Overswing rows. **Status marks (M7 D-1):**
+the genuine Instantel report prints `Sensor Check <check mark> Passed <check mark> Passed <check mark> Passed`. A mark from the
+closed list (check marks U+2714 U+2713 U+2705 U+2611; cross marks U+2718 U+2717 U+2715 U+2716 U+274C) directly before a status
+word, attached or separated by white space, is formatting; it must agree with the word (check mark with `Passed`, cross with
+`Failed`, nothing with `N/A`), otherwise the row is kept verbatim and maps nothing (`SENSOR_CHECK_MARKER_CONTRADICTORY`).
+The printed row is kept as `decorated_row.sensor_check`. Any other symbol, a mark without a word, two marks before one word, a
+trailing mark, or a missing or additional status is `SENSOR_CHECK_ROW_MALFORMED`. Frequency and Overswing rows are **not**
+normalised: the genuine report prints no marks there. A corpus must include this layout (acceptance coverage limitation found
+in the production-backup rehearsal: the original ten-event corpus printed no marks). A unit that is
+recognised but not a velocity (for example `psi`) is `PPV_UNIT_DIMENSION_MISMATCH`: the text is preserved and no velocity is
+created.
+
+A PPV row with a missing or unrecognised unit is **partial**: the numbers are kept as raw assertions
+(`reported_unverified.ppv.<channel>`, unit empty) with diagnostics `PPV_UNIT_MISSING` / `PPV_UNIT_UNRECOGNISED` /
+`PPV_ROW_INCOMPLETE`, event flag `PARTIAL_EXTRACTION`; no measurement and no PPV is qualified from it. A report with a
+header but no PPV row at all is unreadable (`PDF_NO_PPV`).
 
 ### 3.3 Waveform CSV
 
@@ -181,7 +209,10 @@ Radial Transverse Vertical Air Overpressure
 Peak Particle Velocity: 0.011 in/s 0.022 in/s 0.033 in/s 101.1 dB(L) / 0.000555 psi
 ```
 
-NOMIS channel names are never assumed equivalent to Instantel channel names.
+NOMIS channel names are never assumed equivalent to Instantel channel names. (R4) A report without an `Evento #` /
+recording reference yields a REPORT-LOCAL maximum when its component set is complete, labelled, unit-compatible, finite and
+non-negative: no recording group, no acquisition key, no merge with any other document and never promoted to an
+event-receiver observation (`primary_event_receiver_ppv` of such a deployment stays ineligible: `no_recording_for_deployment`).
 
 ### 3.5 Engineering blast report (PDF, Spanish)
 
@@ -310,6 +341,14 @@ The supplier document itself may be any PDF; images are not read.
   definitions, differing document versions: **nothing is selected**; the target is unresolved.
 * Without verified units, physical validity and associations, `primary_event_receiver_ppv` stays unresolved. See
   `ELIGIBILITY.md` and `RESEARCH_ELIGIBILITY.md`.
+* (R4) A waveform CSV that carries no metadata (stripped) takes its instrument, rate and units from the report through an
+  amplitude match. That association is circular: under `er5` its `waveform_sampled` and `waveform_physical` results are
+  **unresolved** (`waveform_association_not_established`) until an authorised verification of dimension
+  `deployment_identity` on the waveform exists. A waveform with its own header is unaffected.
+* (R4) Historical workbooks: sheets without a record table keep every cell (`register.sheet_cell`), the formula text, whether
+  a cached value exists, header and unit context, and a documentary relationship only for a formula that is exactly one
+  direct single-cell reference. Formulas are never evaluated; nothing is associated by position or numerical agreement; such
+  cells add no physical observation.
 
 ## 5. Synthetic governance
 
@@ -426,8 +465,10 @@ does not identify one row in both snapshots.
   `required_variable_not_current:<name>`, `required_variable_blocked:<name>`.
 
 Numbers compare with a relative tolerance of 1e-9; text, booleans and null compare exactly; dates and timestamps are
-written in ISO form. Table and column names are listed by `python -m abc_pipeline status` and
-`docs/schema_reference.md`; eligibility rule ids and reason codes are in `RESEARCH_ELIGIBILITY.md`,
+written in ISO form. The schema-3 table and column reference is printed by `python -m abc_pipeline schema` (generated
+from `abc_pipeline/schemas.py`). The tables of a development or governed schema
+are in its frozen definition (`abc_pipeline/schema_history/dev/4.dev-m7.3.json`, `abc_pipeline/schema_history/v6.json`)
+and in `docs/SCHEMA_HISTORY.md`; `python -m abc_pipeline status` lists the tables of the current snapshot. Eligibility rule ids and reason codes are in `RESEARCH_ELIGIBILITY.md`,
 `M7_SCIENTIFIC_ELIGIBILITY.md` and the `eligibility_reasons` table.
 <!-- example: manifest -->
 ```json
@@ -443,3 +484,17 @@ written in ISO form. Table and column names are listed by `python -m abc_pipelin
 ```
 
 The reviewer writes expectations from the documents they created, not from the pipeline's output.
+
+## 8. Revision R4 (schema `4.dev-m7.3`, rule set `er5`)
+
+* Frozen references: `python -m abc_pipeline schema` prints the live definition; frozen definitions are
+  `schema_history/dev/4.dev-m7.3.json` and `v6.json` (hashes in `schema_history/HASHES.json`); reason codes of `er5` are the
+  `er4` codes plus `waveform_association_*` (`..._not_established`, `..._human_verified`, `..._rejected`, `..._disputed`,
+  `..._verification_stale`, `..._review_required`, `..._marked_not_applicable`).
+* The independent reviewer corrections F-03 (`unverified-primary-population` expects 10 unresolved Instantel + 10 ineligible
+  NOMIS deployments) and F-04 (`verify_pack.py` path separators on Windows) are corrections to the reviewer's artifacts;
+  the original corpus and manifests are not modified. Pipeline output is never used to rewrite an expectation.
+* A manifest written for `4.dev-m7.2` / `er4` is checked against the frozen definition of the snapshot it is run against;
+  a manifest that names `er4` cannot be run against an `er5` snapshot without a new, separately versioned manifest.
+* Supplemental fixtures (positive control, transcription C11/C12, `changes`, incremental runs) are separate versioned
+  test cases (`tests/test_m7_r4_*.py`); a smoke manifest alone is not a claim of full acceptance.

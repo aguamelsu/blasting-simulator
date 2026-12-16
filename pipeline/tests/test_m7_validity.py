@@ -31,9 +31,9 @@ def store(tmp_path):
     return s
 
 
-def evaluate(d, store, rule_set="er3"):
+def evaluate(d, store, rule_set="er3", method_set=None):
     ev, records = ledger(store, d)
-    m4c = compare.build(d)
+    m4c = compare.build(d, method_set)
     t4d = idr.build(d, m4c, ev, records)
     out = m4e.build({**d, **m4c}, m4c, {**t4d}, ev, rule_set)
     reasons: dict[str, set[str]] = {}
@@ -163,7 +163,7 @@ def test_a_maximum_derived_beside_an_invalid_component_is_excluded_from_value_po
     row["value"] = row["value_standardized"] = -0.1
     a = next(x for x in b.d["field_assertions"] if x["field_name"] == "reported.ppv.Tran")
     a["value_original"], a["value_normalized"] = "-0.100 in/s", "-0.100"
-    res, items = evaluate(b.d, store)
+    res, items = evaluate(b.d, store, method_set="cm4")          # the frozen method set derives it; eligibility rejects it
     derived = item(items, kind="derived")
     for rule in (NUM, UNITS):
         status, codes = res[(rule, derived)]
@@ -171,6 +171,10 @@ def test_a_maximum_derived_beside_an_invalid_component_is_excluded_from_value_po
     [(status, codes)] = [v for (rule, _k), v in res.items() if rule == OBS]
     assert "recording_has_invalid_value" in codes
     assert res[(PRIMARY, dep)][0] != "eligible"
+    # cm5 (M7 R4 addendum) never derives a maximum from a negative component: the evidence stays, the maximum does not
+    res5, items5 = evaluate(b.d, store)
+    assert not [i for i in items5 if i["quantity_id"] == "max_component_ppv" and i["item_kind"] == "derived"]
+    assert res5[(PRIMARY, dep)][0] != "eligible"
 
 
 def test_the_source_inventory_states_that_a_document_holds_an_invalid_value(store):

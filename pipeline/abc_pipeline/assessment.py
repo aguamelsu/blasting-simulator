@@ -63,7 +63,7 @@ class _Index:
         self.rule_set = next((r["rule_set"] for r in t.get("eligibility_rule_sets", [])
                               if r["rule_kind"] == "rule_set"), "er1")
         self.reasons = {R.RULE_SET_2: R.REASONS_2, R.RULE_SET_3: R.REASONS_3,
-                        R.RULE_SET_4: R.REASONS_4}.get(self.rule_set, R.REASONS)
+                        R.RULE_SET_4: R.REASONS_4, R.RULE_SET_5: R.REASONS_5}.get(self.rule_set, R.REASONS)
         in_events = {p["source_id"] for p in t.get("source_paths", []) if p["event_id"] is not None}
         self.historical = {p["source_id"] for p in t.get("source_paths", [])} - in_events    # belong to no event
         self.items = {i["item_id"]: i for i in t.get("measurement_characteristics", [])}
@@ -462,7 +462,7 @@ def _value_status(x: _Index, item: dict[str, Any]) -> str:
     if own in (V.VALID, V.ZERO_UNCONFIRMED):
         if any(_value_status(x, i) in V.INVALID | {V.NEGATIVE_UNDOCUMENTED, NOT_REPRESENTABLE, "invalid_component"} for i in parts):
             return "invalid_component"
-        if x.rule_set == R.RULE_SET_4 and not all(representable(i) for i in [item, *parts]):
+        if x.rule_set in (R.RULE_SET_4, R.RULE_SET_5) and not all(representable(i) for i in [item, *parts]):
             return NOT_REPRESENTABLE
     return own
 

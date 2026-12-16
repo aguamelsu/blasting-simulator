@@ -15,7 +15,7 @@ from pathlib import Path
 from ..errors import ExtractionError
 from .common import Assertion, Extraction, collapse, fold, iso, parse_es_datetime, split_segments
 
-VERSION = "blast_report_pdf-1"
+VERSION = "blast_report_pdf-2"
 
 VOCAB = [
     (r"\bEjecutor\s*:?", "executor"), (r"\bZona\s*:?", "zone"), (r"\bModelo\b", "model"),
@@ -137,7 +137,7 @@ def extract(path: Path, pages: list[str] | None = None) -> Extraction:
     if "seismograph_location" in fields:
         m = re.search(r"(-?\d+\.\d+)\s*°?\s*,\s*(-?\d+\.\d+)", fields["seismograph_location"])
         put("deployment", "report.seismograph_location", fields["seismograph_location"], "seismograph_location",
-            f"{m.group(1)},{m.group(2)}" if m else None, "deg")
+            f"{m.group(1)},{m.group(2)}" if m else None, "deg" if m else None)   # M7 R4 (F-12): a text label has no unit
     else:
         ex.placeholders.append({"field": "seismograph_location", "value": None, "reason": "not present", "locator": "pdf:p1"})
     if "distance" not in fields:

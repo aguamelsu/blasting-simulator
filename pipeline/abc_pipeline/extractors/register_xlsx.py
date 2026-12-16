@@ -38,7 +38,7 @@ from ..errors import ExtractionError
 from . import ooxml
 from .common import Assertion, Extraction, collapse, fold
 
-VERSION = "register_xlsx-2"
+VERSION = "register_xlsx-3"
 DOC_TYPE = "historical_register_xlsx"
 HEADER_SEARCH_ROWS = 20
 ERROR_VALUES = ("#REF!", "#VALUE!", "#DIV/0!", "#N/A", "#NAME?", "#NUM!", "#NULL!")
@@ -48,6 +48,10 @@ QUALIFIED = re.compile(r"\s*([<>=]=?|≤|≥)\s*([-+]?\d+(?:[.,]\d+)?)\s*")
 HEADER_UNIT = re.compile(r"\(\s*([^()]+?)\s*\)\s*$")
 # a trailing parenthesis states a unit only when it reads as one ("(PRED)" is not a unit)
 UNIT_TEXT = re.compile(r"[^\s/]{1,6}/[^\s/]{1,4}|hz|m|m3|mm|in|ft|db|db\(l\)|dbl|psi|pa|ips|%|°c", re.IGNORECASE)
+# M7 R4: a formula that is exactly one reference to one cell of a worksheet of the same workbook (nothing else: no
+# operator, no function, no range). It is read, never evaluated.
+DIRECT_REFERENCE = re.compile(r"=\+?(?:'(?P<quoted>[^']+)'|(?P<plain>[A-Za-z0-9_.]+))!\$?(?P<col>[A-Z]{1,3})\$?(?P<row>\d+)")
+MAX_SHEET_CELLS = 20000
 # a formula that only repeats another cell adds nothing to the value it shows
 CELL_REFERENCE = re.compile(r"=\+?('[^']+'|[^'!=+*/()-]+)!\$?[A-Z]{1,3}\$?\d+")
 
@@ -395,6 +399,7 @@ def extract(path: Path) -> Extraction:
     compiled = compilation_sheets(tables, records)
     periods = [s for s in tables if s.title not in compiled]
 
+    titles = {s.title for s in sheets}
     for index, s in enumerate(sheets, start=1):
         kind = ("not_a_record_sheet" if s.header_row is None else
                 "derived_compilation" if s.title in compiled else "record_sheet")
@@ -406,11 +411,18 @@ def extract(path: Path) -> Extraction:
         put("register.sheet_classification", note, f"xlsx:'{s.title}'", kind)
         if kind == "derived_compilation":
             _compilation(s, records[s.title], periods, records, put)
+        if kind == "not_a_record_sheet":
+            _sheet_cells(s, titles, put, ex)
         if kind != "record_sheet":
             continue
         at = f"xlsx:'{s.title}'!{s.header_row}:{s.header_row}"
         for key, letters in s.repeated().items():
             put("register.repeated_column", f"{key}: {', '.join(letters)}", at, key)
+            if key in MEASURED:
+                ex.diagnostics.append({
+                    "code": "REGISTER_AMBIGUOUS_MEASUREMENT_COLUMNS", "locator": at,
+                    "message": f"sheet {s.title!r} has several {key} columns ({', '.join(letters)}); every header and "
+                               "cell is kept as unresolved evidence and no value is chosen or promoted"})
         for column, header in s.unrecognised:
             put("register.unrecognised_column", header, f"xlsx:'{s.title}'!{get_column_letter(column)}{s.header_row}")
         for row, why in excluded[s.title]:
@@ -418,6 +430,86 @@ def extract(path: Path) -> Extraction:
         for row, got in records[s.title]:
             ex.records.append(_record(s, row, got, put))
     return ex
+
+
+def _unit_of(header: str) -> str | None:
+    m = HEADER_UNIT.search(collapse(header))
+    return m.group(1) if m and UNIT_TEXT.fullmatch(m.group(1)) else None
+
+
+def _sheet_cells(s: _Sheet, titles: set[str], put, ex: Extraction) -> None:
+    """M7 R4: a worksheet that is not a record table (a formula view, a compilation without date, time or bank) keeps
+    every numeric or formula cell as documentary evidence, with where it is, what it says, the formula text and whether
+    the file cached a value for it, the header and unit context above it, and the status of its association.
+
+    The only association established is a formula that is exactly one direct reference to one cell of another worksheet
+    of the same workbook (a documentary relationship to that cell). A formula is never evaluated, position and
+    numerical agreement are never evidence, and no cell becomes a measurement, an event or a recording."""
+    scanned = 0
+    cells: list[dict[str, Any]] = []
+    for row in range(1, s.ws.max_row + 1):
+        for column in range(1, s.ws.max_column + 1):
+            value, formula = s.cell(row, column)
+            if value is None and not formula:
+                continue
+            if not formula and not isinstance(value, (int, float)) or isinstance(value, bool):
+                if not (isinstance(value, str) and NUMBER.fullmatch(value.strip())):
+                    continue
+            scanned += 1
+            if scanned > MAX_SHEET_CELLS:
+                ex.diagnostics.append({"code": "REGISTER_SHEET_CELLS_TRUNCATED", "locator": f"xlsx:'{s.title}'",
+                                       "message": f"more than {MAX_SHEET_CELLS} numeric or formula cells; the rest "
+                                                  "were not recorded"})
+                break
+            cells.append({"row": row, "column": column, "value": value, "formula": formula})
+        else:
+            continue
+        break
+    formulas_in = {}
+    for c in cells:
+        formulas_in.setdefault(c["column"], [0, 0])[0 if c["formula"] else 1] += 1
+    constants_among_formulas: dict[int, list[str]] = {}
+    for c in cells:
+        letter = get_column_letter(c["column"])
+        header, context = "", None
+        for r in range(c["row"] - 1, 0, -1):
+            above = s.ws.cell(r, c["column"]).value
+            if isinstance(above, str) and above.strip() and not NUMBER.fullmatch(above.strip()):
+                header = collapse(above)
+                context = _unit_of(above)
+                break
+        association: dict[str, Any]
+        m = DIRECT_REFERENCE.fullmatch(c["formula"] or "")
+        if m:
+            target = m.group("quoted") or m.group("plain")
+            association = {"status": "formula_reference_unambiguous",
+                           "basis": "the formula is exactly one direct reference to one cell",
+                           "target_sheet": target, "target_cell": f"{m.group('col')}{m.group('row')}",
+                           "target_sheet_present": target in titles}
+        elif c["formula"]:
+            association = {"status": "formula_not_a_direct_reference",
+                           "basis": "the formula is not exactly one single-cell reference; it was not evaluated"}
+        else:
+            ones = formulas_in[c["column"]]
+            if ones[0] >= 2 and ones[0] >= ones[1]:
+                association = {"status": "constant_in_formula_column",
+                               "basis": "a constant in a column whose other numeric cells are formulas; the "
+                                        "documentary relationship of the formula cells does not extend to it"}
+                constants_among_formulas.setdefault(c["column"], []).append(f"{letter}{c['row']}")
+            else:
+                association = {"status": "none_stated", "basis": "a constant with no formula"}
+        payload = {"sheet": s.title, "cell": f"{letter}{c['row']}", "original": _raw(c["value"]),
+                   "formula": c["formula"], "cached_value_available": c["value"] is not None,
+                   "header_context": header or None, "unit_context": context, "association": association}
+        put("register.sheet_cell", json.dumps(payload, ensure_ascii=False, sort_keys=True),
+            f"xlsx:'{s.title}'!{letter}{c['row']}", association["status"])
+    for column, where in sorted(constants_among_formulas.items()):
+        ex.diagnostics.append({
+            "code": "REGISTER_FORMULA_COLUMN_HAS_CONSTANT", "locator": f"xlsx:'{s.title}'!{',' .join(where)}",
+            "message": f"column {get_column_letter(column)} of {s.title!r} is made of formulas except {', '.join(where)}, "
+                       "which hold constants: the formula reference of those cells was replaced by a typed number; the "
+                       "number is kept as written, associated with nothing and not a measurement"})
+        ex.warnings.append(f"REGISTER_FORMULA_COLUMN_HAS_CONSTANT: {s.title}!{', '.join(where)}")
 
 
 def _compilation(s: _Sheet, rows: list, periods: list[_Sheet], records: dict[str, list], put) -> None:

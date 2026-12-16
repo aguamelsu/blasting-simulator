@@ -158,8 +158,13 @@ def test_instantel_pdf_scheme_is_the_printed_geophone_header_even_with_a_row_val
     assert {m.channel_native: m.value for m in ex.measurements if m.metric == "ppv"} == {"Tran": 0.05, "Vert": 0.04, "Long": 0.03}
     assert not [m for m in ex.measurements if m.metric == "zero_crossing_frequency"]       # two values, three positions: none assigned
     assert any("expected 3 values, found 2" in w for w in ex.warnings)
-    with pytest.raises(ExtractionError, match="PDF_NO_PPV"):                  # a short PPV row is never shifted onto channels
-        instantel_pdf.extract(pdf("Peak Particle Velocity 0.0500 in/s 0.0300 in/s", "Zero Crossing Frequency 7.1 Hz"))
+    # M7 R4 (F-07): a short PPV row is still never shifted onto channels, but it no longer discards the report: the row is
+    # kept verbatim as an unassigned assertion, no measurement is created and the problem is a structured diagnostic
+    short = instantel_pdf.extract(pdf("Peak Particle Velocity 0.0500 in/s 0.0300 in/s", "Zero Crossing Frequency 7.1 Hz"))
+    assert not [m for m in short.measurements if m.metric == "ppv"]
+    assert [a.value_original for a in short.assertions if a.field_name == instantel_pdf.UNASSIGNED_PPV_FIELD] == \
+        ["0.0500 in/s 0.0300 in/s"]
+    assert [d["code"] for d in short.diagnostics] == ["PPV_ROW_INCOMPLETE"]
 
 
 # ------------------------------------------------------------------------------ end to end: M4C and M4E downstream

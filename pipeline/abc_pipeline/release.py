@@ -17,8 +17,10 @@ from .schemas import C, NN, ForeignKey, TableSchema
 M7_DEV_SCHEMA_ID = "4.dev-m7.1"
 M7_PROPOSED_SCHEMA_ID = "4"                   # the reviewed candidate, superseded by 5
 M7_R3_DEV_SCHEMA_ID = "4.dev-m7.2"
-PRODUCTION_SCHEMA_ID = "5"
-GOVERNED_SCHEMA_IDS = (M7_PROPOSED_SCHEMA_ID, PRODUCTION_SCHEMA_ID)     # readable in a governed database
+M7_R4_DEV_SCHEMA_ID = "4.dev-m7.3"
+M7_R3_PROPOSED_SCHEMA_ID = "5"                # the R3 candidate, superseded by 6
+PRODUCTION_SCHEMA_ID = "6"
+GOVERNED_SCHEMA_IDS = (M7_PROPOSED_SCHEMA_ID, M7_R3_PROPOSED_SCHEMA_ID, PRODUCTION_SCHEMA_ID)   # readable (governed)
 TRANSCRIPTION_STATUS = ("unverified",)
 
 PREDICTION_TRANSCRIPTIONS = TableSchema(
@@ -105,7 +107,7 @@ def definition_v5() -> dict:
     for t in dev["tables"].values():                     # the table that M7 introduced is introduced here in this form
         if t["introduced_in"] == M7_DEV_SCHEMA_ID:
             t["introduced_in"] = M7_R3_DEV_SCHEMA_ID
-    return _proposed(dev, PRODUCTION_SCHEMA_ID,
+    return _proposed(dev, M7_R3_PROPOSED_SCHEMA_ID,
                      f"PROPOSED production schema 5 = the tables of {M7_R3_DEV_SCHEMA_ID}; supersedes the candidate 4. "
                      "Written only to governed databases. Proposed until independent acceptance and organisational "
                      "authorisation.")
@@ -117,5 +119,43 @@ def freeze_m7_r3() -> None:
     from .schema_history import freeze
     freeze.write_definition(M7_R3_DEV_SCHEMA_ID, freeze.render(definition_m7_2()),
                             sh.HERE / "dev" / f"{M7_R3_DEV_SCHEMA_ID}.json")
-    freeze.write_definition(PRODUCTION_SCHEMA_ID, freeze.render(definition_v5()),
+    freeze.write_definition(M7_R3_PROPOSED_SCHEMA_ID, freeze.render(definition_v5()),
+                            sh.HERE / f"v{M7_R3_PROPOSED_SCHEMA_ID}.json")
+
+
+def definition_m7_3() -> dict:
+    """The definition frozen as ``schema_history/dev/4.dev-m7.3.json``: the tables of ``4.dev-m7.2`` with rule set er5
+    (result ids ``er5_``). No table or column is added: the R4 corrections are in evidence extraction, the comparison
+    method set cm5 and the eligibility rules."""
+    defn = copy.deepcopy(definition_m7_2())
+    results = defn["tables"]["eligibility_results"]["columns"]
+    next(c for c in results if c["name"] == "result_id")["pattern"] = r"er5_[0-9a-f]{32}"
+    defn["schema_id"] = M7_R4_DEV_SCHEMA_ID
+    defn["provenance"] = {
+        **defn["provenance"],
+        "notes": f"DEVELOPMENT schema of M7 R4 = {M7_R3_DEV_SCHEMA_ID} with rule set er5 (result ids er5_) and the "
+                 "comparison method set cm5. Same tables.",
+        "source": defn["provenance"]["source"] + ", eligibility/er5.py"}
+    return defn
+
+
+def definition_v6() -> dict:
+    """The definition frozen as ``schema_history/v6.json``: the tables of ``4.dev-m7.3``, proposed for production."""
+    dev = definition_m7_3()
+    for t in dev["tables"].values():
+        if t["introduced_in"] in (M7_DEV_SCHEMA_ID, M7_R3_DEV_SCHEMA_ID):
+            t["introduced_in"] = M7_R4_DEV_SCHEMA_ID
+    return _proposed(dev, PRODUCTION_SCHEMA_ID,
+                     f"PROPOSED production schema 6 = the tables of {M7_R4_DEV_SCHEMA_ID}; supersedes the candidates 4 "
+                     "and 5. Written only to governed databases. Proposed until independent acceptance and "
+                     "organisational authorisation.")
+
+
+def freeze_m7_r4() -> None:
+    """Developer tool: write the two R4 definitions (refused if a frozen identifier would change)."""
+    from . import schema_history as sh
+    from .schema_history import freeze
+    freeze.write_definition(M7_R4_DEV_SCHEMA_ID, freeze.render(definition_m7_3()),
+                            sh.HERE / "dev" / f"{M7_R4_DEV_SCHEMA_ID}.json")
+    freeze.write_definition(PRODUCTION_SCHEMA_ID, freeze.render(definition_v6()),
                             sh.HERE / f"v{PRODUCTION_SCHEMA_ID}.json")

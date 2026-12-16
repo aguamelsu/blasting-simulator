@@ -1,4 +1,4 @@
-﻿"""Build the Milestone-2 tables from cached extractions (pure function of registry + cache + waveform files).
+"""Build the Milestone-2 tables from cached extractions (pure function of registry + cache + waveform files).
 
 Tables rebuilt on every run (deterministic, stable identifiers): instruments,
 deployments, deployment_measurements, measurement_reconciliation,
@@ -185,6 +185,14 @@ def build(tables: dict[str, list[dict[str, Any]]], entries: dict[str, Entry], ou
             elif e.extraction.warnings:
                 det.append(_d(event_id, "info", "EXTRACTION_INCOMPLETE", sid,
                               f"{e.doc_type}: " + "; ".join(e.extraction.warnings)))
+            if e.extraction is not None and e.extraction.diagnostics:
+                # M7 R4: a recognizable document whose measurement evidence is incomplete. Everything readable was
+                # kept; what was not is named here. Never a failure and never a qualified measurement.
+                det.append(_d(event_id, "warning", "PARTIAL_EXTRACTION", sid,
+                              f"{e.doc_type} was extracted PARTIALLY (readable fields and raw values kept, no "
+                              "measurement created from the incomplete evidence): " +
+                              "; ".join(f"{d['code']} at {d['locator']}: {d['message']}"
+                                        for d in e.extraction.diagnostics)))
 
         # ---- instruments and deployments -------------------------------------------
         dep_sources: dict[str, list[tuple[str, Entry]]] = defaultdict(list)
@@ -716,6 +724,8 @@ def build(tables: dict[str, list[dict[str, Any]]], entries: dict[str, Entry], ou
                 continue
             if ex.warnings:
                 det.append(_d(None, "info", "EXTRACTION_INCOMPLETE", sid, f"{e.doc_type}: " + "; ".join(ex.warnings)))
+            for diag in ex.diagnostics:                      # M7 R4: structured review diagnostics, one flag per code
+                det.append(_d(None, "warning", diag["code"], sid, f"{e.doc_type} at {diag['locator']}: {diag['message']}"))
             if ex.measurements or ex.waveform:
                 det.append(_d(None, "warning", "HISTORICAL_SOURCE_MEASUREMENTS_NOT_DERIVED", sid,
                               f"{e.doc_type}: instrument values of a source that belongs to no event are not derived; "

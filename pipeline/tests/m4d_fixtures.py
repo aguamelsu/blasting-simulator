@@ -136,7 +136,10 @@ def identity(d: dict[str, list[dict[str, Any]]], evaluation=None, records=()) ->
     for i, it in items.items():                       # a derived maximum never combines recordings
         if it["item_kind"] == "derived":
             comps = json.loads(it["derived_from_json"])
-            assert rec(i) is not None and {rec(c) for c in comps} == {rec(i)}
+            if rec(i) is None:       # M7 R4: only a REPORT-LOCAL derivation (components of one report naming no recording)
+                assert {rec(c) for c in comps} == {None} and links[idr.item_link_key(it)]["link_status"] == "recording_not_stated"
+            else:
+                assert {rec(c) for c in comps} == {rec(i)}
     for c in m4c["comparisons"]:                      # never compares items of two different recordings
         ra, rb = rec(c["item_a_id"]), rec(c["item_b_id"])
         assert ra is None or rb is None or ra == rb

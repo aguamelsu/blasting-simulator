@@ -19,7 +19,7 @@ DEFAULT_BLOCKING_FLAGS = ("EVENT_ID_CASE_COLLISION", "SOURCE_SHARED_ACROSS_EVENT
 NAME = re.compile(r"[a-z][a-z0-9_]{2,63}")
 CANONICAL_UNIT = {"velocity": "in/s"}
 # rule sets a specification can name: the current one for validated access, er3 for reproducing its snapshots
-SPEC_RULE_SETS = (R.RULE_SET_3, R.CURRENT_RULE_SET)
+SPEC_RULE_SETS = (R.RULE_SET_3, R.RULE_SET_4, R.CURRENT_RULE_SET)
 
 PRIMARY, DISTANCE = "primary_event_receiver_ppv", "distance_vibration/default"
 DOCUMENTARY = "descriptive_vibration/documentary_assertion"

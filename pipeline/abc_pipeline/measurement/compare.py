@@ -38,7 +38,7 @@ consistent | inconsistent. Every applicable reason is listed in ``reason_codes_j
 from __future__ import annotations
 
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from .. import reconcile
@@ -49,8 +49,15 @@ from .tables import M4C_TABLE_NAMES
 
 METHOD_SET = "cm3"                  # 4.dev-m4c.2 ... 4.dev-m4e.1 (rows and hash never change)
 HISTORICAL_METHOD_SET = "cm4"       # 4.dev-m6.1 = cm3 + register transcriptions + directly reported maximum PPV
+COMPONENT_METHOD_SET = "cm5"        # 4.dev-m7.3 = cm4 + printed-header component evidence + report-local derivation
+GEOPHONE_HEADER_FIELD = "geophone_channel_header"
+GEOPHONE_CHANNEL_NAMES = frozenset({"tran", "vert", "long", "transverse", "vertical", "longitudinal", "radial"})
+GEOPHONE_HEADER_BASIS = "printed geophone section header ('ISEE Triaxial Geophone')"
+REPORT_LOCAL = "report-local"
 MICROPHONE_LABEL_NOMIS = ("Air", "Overpressure")
 SENSOR_CHECK_FIELDS = ("sensor_check_result.", "sensor_check_frequency.", "sensor_check_overswing_ratio.")
+NOT_AVAILABLE_FIELDS = ("sensor_check_not_available.", "sensor_check_frequency_not_available.",
+                        "sensor_check_overswing_ratio_not_available.")
 COMPONENT_EVIDENCE = {
     "nomis_event_report_pdf": "field assertion channel_names of the source (the printed channel header line, stored "
                               "verbatim); geophone components = the names printed before the microphone label "
@@ -171,7 +178,36 @@ SET_DEFINITION = {
 
 def method_rows(method_set: str = METHOD_SET) -> list[dict[str, Any]]:
     """The method definitions of a set. cm4 is cm3 unchanged plus one row stating what it adds, so nothing computed
-    under cm3 is redefined (and no earlier decision goes stale)."""
+    under cm3 is redefined (and no earlier decision goes stale). cm5 (M7 R4) is cm4 unchanged plus one row."""
+    if method_set == COMPONENT_METHOD_SET:
+        definition = {
+            "method_set": method_set, "extends": HISTORICAL_METHOD_SET,
+            "base_method_set_sha256": method_set_sha256(HISTORICAL_METHOD_SET),
+            "instantel_component_evidence": (
+                "the geophone channel header printed in the report (recorded verbatim as the assertion "
+                f"{GEOPHONE_HEADER_FIELD}) documents the component set independently of every measurement row; the "
+                "Sensor Check rows stay separate quality evidence and remain an alternative basis; a header and Sensor "
+                "Check rows that name different components make the mapping contradictory and nothing is derived; "
+                "values are mapped to channels only when the row has one documented-unit value per printed channel; "
+                "identical repetitions of the header are one component set, different headers document nothing; an "
+                "unavailable (N/A) Sensor Check slot is still a positional component of the printed header"),
+            "numerical_validity": (
+                "every derivation path of this set (Sensor Check basis, printed-header basis, report-local) requires "
+                "finite, non-negative component values; cm3 and cm4 snapshots keep their frozen behaviour"),
+            "report_local_derivation": (
+                "a NOMIS report whose printed channel header documents a complete component set and that states no "
+                "recording reference yields a derived maximum component PPV that is REPORT-LOCAL: acquisition_status "
+                "recording_unidentified, no acquisition key, no recording link, never merged with another report and "
+                "never an event-receiver observation; source identity, component items and the derived precision "
+                "bound are kept; a peak vector sum is never a maximum component"),
+            "labelling": "only the derived maximum component PPV items defined by these additions carry method_set cm5"}
+        text = canonical.dumps(definition)
+        extension = {"method_id": method_set, "method_version": "1", "method_set": method_set,
+                     "method_kind": "method_set", "definition_json": text,
+                     "definition_sha256": canonical.sha256_hex(text),
+                     "description": "Extension cm5 (M7 R4): printed-header component evidence and report-local "
+                                    "derivation of the maximum component PPV; every cm4 rule unchanged."}
+        return sorted(method_rows(HISTORICAL_METHOD_SET) + [extension], key=lambda r: r["method_id"])
     if method_set == HISTORICAL_METHOD_SET:
         definition = {"method_set": method_set, "extends": METHOD_SET,
                       "base_method_set_sha256": method_set_sha256(METHOD_SET),
@@ -220,8 +256,9 @@ def _f(d: Decimal | None) -> float | None:
 # Items
 # --------------------------------------------------------------------------- #
 class _Index:
-    def __init__(self, data: dict[str, list[dict[str, Any]]]):
+    def __init__(self, data: dict[str, list[dict[str, Any]]], extended: bool = True):
         self.data = data
+        self.extended = extended          # False: a snapshot written before cm5 is rebuilt without the R4 additions
         self.printed = {(a["source_id"], a["locator"], a["entity_id"], a["field_name"]): a
                         for a in data.get("field_assertions", [])}
         self.refs_by_dep: dict[str, set[str]] = defaultdict(set)
@@ -289,9 +326,38 @@ def source_components(ix: _Index, source_id: str) -> tuple[list[str] | None, str
             for p in SENSOR_CHECK_FIELDS:
                 if a["field_name"].startswith(p) and a["field_name"][len(p):] not in seen:
                     seen.append(a["field_name"][len(p):])
-        if not seen:
-            return None, "no geophone channel names recorded for the source (no Sensor Check rows)"
-        names, basis = sorted(seen), "geophone section channel names recorded from the Sensor Check rows"
+        headers = sorted((a for a in ix.assertions_by_source.get(source_id, [])
+                          if ix.extended and a["field_name"] == GEOPHONE_HEADER_FIELD), key=lambda a: a["locator"])
+        unavailable = {a["field_name"].split(".", 1)[1] for a in ix.assertions_by_source.get(source_id, [])
+                       if ix.extended and a["field_name"].startswith(NOT_AVAILABLE_FIELDS)}
+        printed: list[str] = []
+        if len({tuple(n.casefold() for n in (a["value_normalized"] or "").split("|")) for a in headers}) > 1:
+            return None, "the report prints geophone section headers that name different components"
+        if headers:
+            printed = [n for n in (headers[0]["value_normalized"] or "").split("|") if n]
+            if len({n.casefold() for n in printed}) != len(printed) or \
+                    any(n.casefold() not in GEOPHONE_CHANNEL_NAMES for n in printed):
+                return None, ("the printed geophone header does not name distinct documented geophone components "
+                              f"({'|'.join(printed)}); the mapping is ambiguous")
+            if (seen or unavailable) and {n.casefold() for n in printed} != {n.casefold() for n in (*seen, *unavailable)}:
+                return None, ("the printed geophone header and the Sensor Check rows name different components "
+                              f"({'|'.join(printed)} vs {'|'.join(sorted(seen))}): the mapping is contradictory")
+        if ix.extended and unavailable - set(seen):
+            # a Sensor Check slot is "N/A": the slot is still a positional component of the printed header, so the set is
+            # documented by the printed header (and the slots must agree with it), never by the available slots alone
+            if not printed or {n.casefold() for n in printed} != {n.casefold() for n in (*seen, *unavailable)}:
+                return None, ("the Sensor Check slots (including unavailable ones) and the printed geophone header do "
+                              "not name the same components")
+            names, basis = printed, GEOPHONE_HEADER_BASIS
+        elif seen:
+            # the Sensor Check rows name the set (a printed header, when present, was verified to agree): the evidence
+            # and its description are exactly those of every earlier snapshot, so no earlier decision goes stale
+            names, basis = sorted(seen), "geophone section channel names recorded from the Sensor Check rows"
+        elif printed:
+            names, basis = printed, GEOPHONE_HEADER_BASIS
+        else:
+            return None, ("no geophone channel names recorded for the source (no printed geophone header, no Sensor "
+                          "Check rows)")
     else:
         return None, f"no source-specific component evidence is defined for document type {doc!r}"
     if not names or any(not n for n in names) or len({n.casefold() for n in names}) != len(names):
@@ -467,7 +533,12 @@ def _derived_max_items(items: list[dict[str, Any]], ix: _Index) -> list[dict[str
     out = []
     for (dep, ref, sid), comps in sorted(groups.items()):
         channels = [c["channel_native"] for c in comps]
-        if ref == "-" or any(c["acquisition_status"] != "provisional_reference" for c in comps):
+        # M7 R4: a NOMIS report that states no recording reference may support a REPORT-LOCAL derivation: the maximum
+        # of a complete component set documented by its own printed header. It identifies no recording, so it is not
+        # attached to one, merged with another report or promoted to an event-receiver observation.
+        report_local = (ix.extended and ix.doc_type.get(sid) == "nomis_event_report_pdf" and ref == "-"
+                        and all(c["acquisition_status"] == "recording_unidentified" for c in comps))
+        if not report_local and (ref == "-" or any(c["acquisition_status"] != "provisional_reference" for c in comps)):
             continue                                      # recording not stated
         if len(refs_of_source[sid]) != 1:
             continue                                      # source evidence cannot be attributed to one recording
@@ -476,14 +547,16 @@ def _derived_max_items(items: list[dict[str, Any]], ix: _Index) -> list[dict[str
             continue                                      # no independent component evidence / labels may be shifted
         others = {frozenset(n.casefold() for n in e) for o in sources_of_recording[(dep, ref)]
                   for e in [ix.components(o)[0]] if e is not None}
-        if len(others) > 1:
+        if len(others) > 1 and not report_local:
             continue                                      # sources of this recording document different component sets
         if len({ch.casefold() for ch in channels}) != len(channels) or sorted(channels) != sorted(expected):
             continue                                      # incomplete / extra / ambiguous components
         if any(c["unit_status"] != "documented" or c["canonical_unit"] != "in/s" or c["precision_status"] != "printed_text"
                or c["value_canonical_text"] is None or c["printed_resolution_canonical_text"] is None for c in comps):
             continue                                      # a component lacks a value, printed precision or unit
-        vmax = max(Decimal(c["value_canonical_text"]) for c in comps)
+        if ix.extended and not all(_finite_non_negative(c["value_canonical_text"]) for c in comps):
+            continue                                      # cm5: EVERY derivation path needs finite, non-negative components
+        vmax =max(Decimal(c["value_canonical_text"]) for c in comps)
         umax = max(Decimal(c["printed_resolution_canonical_text"]) for c in comps)
         winners = sorted(c["channel_native"] for c in comps if Decimal(c["value_canonical_text"]) == vmax)
         first = comps[0]
@@ -503,13 +576,27 @@ def _derived_max_items(items: list[dict[str, Any]], ix: _Index) -> list[dict[str
                   quantity_qualifier_text=f"maximum over the component set {'|'.join(expected)} documented by the "
                                           f"source ({basis})" +
                                           f"; selected {'|'.join(winners)}" + (" (tie)" if len(winners) > 1 else "") +
-                                          f"; derived precision bound max(u_i) = {Q.dec_text(umax)} in/s")
+                                          f"; derived precision bound max(u_i) = {Q.dec_text(umax)} in/s" +
+                                          ("; REPORT-LOCAL derivation: the report identifies no recording, so the "
+                                           "value belongs to this report only (no recording, no event-receiver "
+                                           "observation)" if report_local else ""))
+        if report_local or basis == GEOPHONE_HEADER_BASIS:
+            it["method_set"] = COMPONENT_METHOD_SET
         out.append(it)
     return out
 
 
-def characteristics(data: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    ix = _Index(data)
+def _finite_non_negative(text: str | None) -> bool:
+    try:
+        number = Decimal(text)
+    except (InvalidOperation, TypeError):
+        return False
+    return number.is_finite() and number >= 0
+
+
+def characteristics(data: dict[str, list[dict[str, Any]]], method_set: str | None = None) -> list[dict[str, Any]]:
+    """``method_set``: the set of the target schema (None = the current one, cm5)."""
+    ix = _Index(data, extended=method_set in (None, COMPONENT_METHOD_SET))
     fields = set(Q.TRANSCRIPTION_FIELDS) | set(Q.REGISTER_FIELDS)
     items = [_measurement_item(m, ix) for m in data.get("deployment_measurements", [])]
     qual = {}
@@ -789,10 +876,12 @@ def comparisons(data: dict[str, list[dict[str, Any]]], items: list[dict[str, Any
 def build(data: dict[str, list[dict[str, Any]]], method_set: str | None = None) -> dict[str, list[dict[str, Any]]]:
     """The three M4C tables for a dataset (pure; the input is not modified). ``method_set``: the set the target
     schema declares; None = cm4 exactly when the data hold something only cm4 defines."""
-    items = characteristics(data)
+    items = characteristics(data, method_set)
     if method_set is None:
         extended = any(i["method_set"] == HISTORICAL_METHOD_SET for i in items)
         method_set = HISTORICAL_METHOD_SET if extended else METHOD_SET
+        if any(i["method_set"] == COMPONENT_METHOD_SET for i in items):
+            method_set = COMPONENT_METHOD_SET
     return {"measurement_characteristics": items, "comparison_methods": method_rows(method_set),
             "comparisons": comparisons(data, items)}
 

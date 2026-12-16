@@ -6,7 +6,7 @@ it or refuses and says why. You never rebuild qualification in a notebook.
 The examples below are executed by `tests/test_m7_research.py`. They use three variables:
 
 ```text
-database     path of a development or governed database (schema 4.dev-m7.2 or 5; 4.dev-m7.1 and 4 for reproduction only)
+database     path of a development or governed database (schema 4.dev-m7.3 or 6; 4.dev-m7.2, 5, 4.dev-m7.1 and 4 for reproduction only)
 governance   the GovernanceStore of the operational ledger (None: the one named by the configuration)
 export_dir   a new directory outside the database
 ```
@@ -23,7 +23,7 @@ export_dir   a new directory outside the database
 Unrestricted SQL over exploratory views is **not** validated access. `validated` never falls back to it.
 
 `validated` checks, in order: the specification is well formed and supported; the snapshot verifies; the rule set is
-`er4`; referenced waveforms and assets are present and intact; the database is not pinned by a rollback; the snapshot
+`er5`; referenced waveforms and assets are present and intact; the database is not pinned by a rollback; the snapshot
 reflects the whole current governance state; the policy approves exactly this specification and these rules, by a person
 who held an unrestricted `engineering_authority` grant; then, per row, current qualification, numerical validity, one
 value per grain, required variables and verifications, and blocking review flags.

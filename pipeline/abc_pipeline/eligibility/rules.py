@@ -314,7 +314,9 @@ def definition(rule_set: str = RULE_SET) -> dict[str, Any]:
     extra = {"current_research_rule": CURRENT_RESEARCH_RULE} if rule_set != RULE_SET else {}
     if rule_set == RULE_SET_3:
         extra["value_validity"] = VALUE_VALIDITY_RULE
-    if rule_set == RULE_SET_4:
+    if rule_set == RULE_SET_5:
+        extra["waveform_association"] = _WAVEFORM_ASSOCIATION
+    if rule_set in (RULE_SET_4, RULE_SET_5):
         extra["value_validity"] = VALUE_VALIDITY_RULE + "; a number the 64-bit floating-point output cannot hold " \
                                                         "(it would become zero or infinity) is not usable"
         extra["channel_definitions"] = CHANNEL_QUANTITY
@@ -406,8 +408,9 @@ for _id, _extra in (
 # er4 = er3 with the waveform and value corrections of the independent M7 review. er3 is frozen: snapshots written
 # under it are re-evaluated with it.
 RULE_SET_4 = "er4"
-RULE_SETS = ("er1", "er2", "er3", "er4")          # every implemented rule set, oldest first
-CURRENT_RULE_SET = RULE_SET_4
+RULE_SET_5 = "er5"
+RULE_SETS = ("er1", "er2", "er3", "er4", "er5")   # every implemented rule set, oldest first
+CURRENT_RULE_SET = RULE_SET_5
 
 REASONS_4: dict[str, str] = {**REASONS_3, **{
     "channel_definition_unknown": "a channel name is not a documented channel definition, or names a channel twice",
@@ -433,9 +436,43 @@ RULES_4["waveform_signal/physical_amplitude"] = {
     "missing_values": "unknown channel or unit, or a unit of another quantity: unresolved"}
 
 
+# ----------------------------------------------------------------------------------------------------------------
+# er5 = er4 with the waveform-association correction of the independent M7 R4 review (F-11). er4 is frozen: snapshots
+# written under it are re-evaluated with it.
+REASONS_5: dict[str, str] = {**REASONS_4, **{
+    "waveform_association_not_established": "the waveform's sampling and unit metadata were inherited from an "
+        "instrument report associated with it only by matching the waveform's own amplitudes; that association is "
+        "circular and does not qualify the waveform's physical metadata without independent documentary evidence or "
+        "an authorised verification",
+    "waveform_association_human_verified": "an authorised human verified the association of the waveform with the "
+        "instrument report that supplied its metadata",
+    "waveform_association_rejected": "an authorised human rejected the association of the waveform with the "
+        "instrument report that supplied its metadata",
+    "waveform_association_disputed": "decisions on the association of the waveform with the instrument report that "
+        "supplied its metadata contradict each other",
+    "waveform_association_verification_stale": "the verification of the waveform's association rests on evidence "
+        "that has since changed",
+    "waveform_association_review_required": "the verification of the waveform's association must be reviewed",
+    "waveform_association_marked_not_applicable": "the waveform's association was marked not applicable",
+}}
+
+RULES_5: dict[str, dict[str, Any]] = dict(RULES_4)
+_WAVEFORM_ASSOCIATION = (
+    "a waveform whose sampling and unit metadata were inherited from an instrument report through the match of the "
+    "waveform's own amplitudes (deployment_link_status corroborated_by_report) is qualified only through independent "
+    "documentary evidence of the association or an authorised human verification of the waveform's association "
+    "(dimension deployment_identity, target kind waveform); a waveform documenting its own metadata is unchanged")
+for _id in ("waveform_signal/sampled_signal", "waveform_signal/physical_amplitude"):
+    RULES_5[_id] = {**RULES_4[_id], "levels": {**RULES_4[_id]["levels"], "association": "A"},
+                    "requires": RULES_4[_id]["requires"] + [_WAVEFORM_ASSOCIATION],
+                    "limitations": RULES_4[_id]["limitations"] + [
+                        "the content profile and the exploratory research access keep the waveform, its channels and "
+                        "the provisional association"]}
+
+
 def _tables(rule_set: str) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
     tables = {RULE_SET: (REASONS, RULES), RULE_SET_2: (REASONS_2, RULES_2), RULE_SET_3: (REASONS_3, RULES_3),
-              RULE_SET_4: (REASONS_4, RULES_4)}
+              RULE_SET_4: (REASONS_4, RULES_4), RULE_SET_5: (REASONS_5, RULES_5)}
     if rule_set not in tables:
         raise ValueError(f"eligibility rule set {rule_set!r} is not implemented")
     return tables[rule_set]

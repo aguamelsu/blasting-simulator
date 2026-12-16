@@ -38,7 +38,7 @@ Passing tests show that the software does what it says. They are **not** approva
    [[approved_analyses]]
    name = "primary_ppv"
    spec_sha256 = "<research.SPECS['primary_ppv'].sha256>"
-   rules_sha256 = "<eligibility.rules.rules_sha256('er4')>"
+   rules_sha256 = "<eligibility.rules.rules_sha256('er5')>"      # er5 since M7 R4 (er4 decisions stay reproducible, see M7_R4_IMPLEMENTATION_REPORT.md)
    approved_by = "<person id of the engineering authority>"
    approval_ref = "<reference of the written approval>"
    ```
@@ -77,7 +77,7 @@ physical measurements: there is no governance target for that, by design. A docu
 | Item | Needs |
 |---|---|
 | Maximum component PPV as primary target, canonical unit in/s, finite and non-negative magnitudes, no automatic selection among competing values | follows from the physical definitions and the project standard; the organisation confirms by approving analyses |
-| Analysis specifications, rule set `er4`, schema 5, governance policy, roles | **organisational approval** |
+| Analysis specifications, rule set `er5`, schema 6, governance policy, roles | **organisational approval** |
 | Units and quantity of register columns, meaning of zeros and markers, the one-hour difference, supplier definitions | **engineering evidence** (a private request list exists) |
 | Source priority, conflict thresholds, choosing among repeated recordings, merging distance definitions, a minimum sample size, any safety threshold | **stays restricted**: not defined, and nothing is selected automatically |
 

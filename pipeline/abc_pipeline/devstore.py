@@ -1,6 +1,6 @@
 """Isolated DEVELOPMENT databases and (M7) governed databases.
 
-New development snapshots are written with ``DEV_SCHEMA_ID`` (``4.dev-m7.2``); earlier readable schemas stay verifiable
+New development snapshots are written with ``DEV_SCHEMA_ID`` (``4.dev-m7.3``); earlier readable schemas stay verifiable
 under their own frozen definitions and rule sets. A GOVERNED database (marker ``GOVERNED_DATABASE.json``, kind
 ``rehearsal`` or ``production``) holds only the proposed schema ``4``; kind ``production`` refuses synthetic identities
 and synthetic-marked sources.
@@ -66,16 +66,16 @@ from .eligibility.tables import (DERIVED_TABLE_NAMES as M4E_DERIVED, INPUT_TABLE
 from .historical import M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID
 from .identity import recordings as m4d
 from .release import (GOVERNED_SCHEMA_IDS, M7_DEV_SCHEMA_ID, M7_INPUT_TABLE_NAMES, M7_PROPOSED_SCHEMA_ID,
-                      M7_R3_DEV_SCHEMA_ID, PRODUCTION_SCHEMA_ID)
+                      M7_R3_DEV_SCHEMA_ID, M7_R3_PROPOSED_SCHEMA_ID, M7_R4_DEV_SCHEMA_ID, PRODUCTION_SCHEMA_ID)
 from .identity.tables import (EVIDENCE_TABLE_NAMES as M4D_EVIDENCE_TABLES, M4D_DEV_SCHEMA_ID, M4D_TABLE_NAMES,
                               SUPERSEDED_M4D_SCHEMA_IDS)
 from .measurement import compare as m4c
 from .measurement.tables import M4C_DEV_SCHEMA_ID, M4C_TABLE_NAMES, SUPERSEDED_M4C_SCHEMA_IDS
 from .store import CURRENT_FILE, DEV_MARKER, GOVERNED_MARKER, SNAPSHOT_DIR, TMP_PREFIX
 
-DEV_SCHEMA_ID = M7_R3_DEV_SCHEMA_ID                            # written by publish() to a development database
+DEV_SCHEMA_ID = M7_R4_DEV_SCHEMA_ID                            # written by publish() to a development database
 SUPPORTED_DEV_SCHEMAS = (M4B_DEV_SCHEMA_ID, M4C_DEV_SCHEMA_ID, M4D_DEV_SCHEMA_ID, M4E_DEV_SCHEMA_ID,
-                         M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID, M7_DEV_SCHEMA_ID, M7_R3_DEV_SCHEMA_ID)   # readable
+                         M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID, M7_DEV_SCHEMA_ID, M7_R3_DEV_SCHEMA_ID, M7_R4_DEV_SCHEMA_ID)   # readable
 READABLE_SCHEMAS = SUPPORTED_DEV_SCHEMAS + GOVERNED_SCHEMA_IDS
 # a GOVERNED database holds the proposed production schema; its kind never changes
 GOVERNED_KINDS = ("production", "rehearsal")
@@ -85,13 +85,17 @@ GOVERNANCE_TABLE_NAMES = tuple(t.name for t in GOVERNANCE_TABLES)
 
 def method_set_of(schema_id: str) -> str:
     """The comparison method set a development schema is computed with (earlier schemas keep theirs)."""
+    if schema_id in (M7_R4_DEV_SCHEMA_ID, PRODUCTION_SCHEMA_ID):          # M7 R4: cm4 plus the component additions
+        return m4c.COMPONENT_METHOD_SET
     historical = (M6_DEV_SCHEMA_ID, M6_R2_DEV_SCHEMA_ID, M7_DEV_SCHEMA_ID, M7_R3_DEV_SCHEMA_ID) + GOVERNED_SCHEMA_IDS
     return m4c.HISTORICAL_METHOD_SET if schema_id in historical else m4c.METHOD_SET
 
 
 def rule_set_of(schema_id: str) -> str:
     """The eligibility rule set a development schema is evaluated with: a stored snapshot is verified with its own."""
-    if schema_id in (M7_R3_DEV_SCHEMA_ID, PRODUCTION_SCHEMA_ID):
+    if schema_id in (M7_R4_DEV_SCHEMA_ID, PRODUCTION_SCHEMA_ID):
+        return m4e_rules.RULE_SET_5
+    if schema_id in (M7_R3_DEV_SCHEMA_ID, M7_R3_PROPOSED_SCHEMA_ID):
         return m4e_rules.RULE_SET_4
     if schema_id in (M7_DEV_SCHEMA_ID, M7_PROPOSED_SCHEMA_ID):
         return m4e_rules.RULE_SET_3

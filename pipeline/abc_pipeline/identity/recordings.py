@@ -297,6 +297,14 @@ def evidence(data: dict[str, list[dict[str, Any]]], items: list[dict[str, Any]] 
             comps = json.loads(it["derived_from_json"])
             gids = {by_mkey[item_by_id[c]["measurement_key"]]["recording_id"] for c in comps}
             srcs = {item_by_id[c].get("source_id") for c in comps}
+            if gids == {None} and len(srcs) == 1 and all(
+                    by_mkey[item_by_id[c]["measurement_key"]]["link_status"] == "recording_not_stated" for c in comps):
+                # M7 R4: a REPORT-LOCAL derivation (every component of one document, the document identifying no
+                # recording). It is attributed to no recording group and to no other document: never merged or promoted.
+                link("derived_value", it["item_id"], it["event_id"], None, it.get("source_id"),
+                     "recording_not_stated", False,
+                     "report-local derivation: every component comes from one document that identifies no recording")
+                continue
             if len(gids) != 1 or None in gids or len(srcs) != 1:
                 raise IdentityInvariantError(f"derived value {it['item_id']} combines components of {len(gids)} "
                                              f"candidate groups / {len(srcs)} documents (never allowed)")

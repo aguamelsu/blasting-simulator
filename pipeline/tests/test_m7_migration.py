@@ -41,7 +41,7 @@ def test_migration_preserves_the_schema_3_evidence_and_leaves_the_source_untouch
     report = run(env, source, tmp_path / "v4")
     assert tree(source) == before and store.load_current(source) is not None
     info = devstore.inspect(tmp_path / "v4")
-    assert info["manifest"]["schema_version"] == "5" and info["snapshot_id"] == report["target_snapshot_id"]
+    assert info["manifest"]["schema_version"] == "6" and info["snapshot_id"] == report["target_snapshot_id"]
     assert devstore.database_kind(tmp_path / "v4") == "rehearsal"
     old = store.load_current(source)
     for name, rows in old.items():
@@ -118,7 +118,7 @@ def test_ingestion_continues_incrementally_in_the_migrated_database(tmp_path, pr
     standard_event(env, "EV2")
     report = devingest.run(env.cfg, dev_dir=tmp_path / "v4", governance_store=env.gov)
     info = devstore.inspect(tmp_path / "v4")
-    assert report.publication["schema"] == "5" and info["manifest"]["schema_version"] == "5"
+    assert report.publication["schema"] == "6" and info["manifest"]["schema_version"] == "6"
     assert {e["event_id"] for e in info["tables"]["events"]} == {"EV1", "EV2"}
     assert devstore.database_kind(tmp_path / "v4") == "rehearsal"
 

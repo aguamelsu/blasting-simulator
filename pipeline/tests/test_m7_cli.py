@@ -42,9 +42,9 @@ def test_migrate_then_ingest_verify_and_status_use_the_configured_database(tmp_p
     assert run("ingest", *common(env), "--database", db, "--settle-seconds", 0) == 0
     assert run("verify", *common(env), "--database", db) == 0
     assert run("status", *common(env), "--database", db) == 0
-    assert devstore.inspect(db)["manifest"]["schema_version"] == "5"
+    assert devstore.inspect(db)["manifest"]["schema_version"] == "6"
     assert store.current_pointer(env.cfg.output_dir)["snapshot_id"] == before       # schema 3 is not written
-    assert "schema 5" in capsys.readouterr().out
+    assert "schema 6" in capsys.readouterr().out
 
 
 def test_the_database_setting_of_a_config_file_points_ingestion_at_the_governed_database(tmp_path, env):

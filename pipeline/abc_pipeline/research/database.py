@@ -1,4 +1,4 @@
-"""Research access to a development or governed database (schema 4.dev-m7.2 / 5; reproduction also 4.dev-m7.1 / 4).
+"""Research access to a development or governed database (schema 4.dev-m7.3 / 6; reproduction also 4.dev-m7.2 / 5 and 4.dev-m7.1 / 4).
 
 Two different things:
 
@@ -47,7 +47,9 @@ from .specs import SPEC_RULE_SETS, SPECS, AnalysisSpec
 PRIMARY, DISTANCE = "primary_event_receiver_ppv", "distance_vibration/default"
 BLOCKING_ROLES = ("exclusion", "missing_evidence", "conflicting_evidence")
 BLOCKING_STATES = ("rejected", "disputed", "review_required", "not_applicable")
-SUPERSEDED_RULE_NOTE = {"er3": "rule set er3 is superseded: it did not check that a waveform channel's unit measures the "
+SUPERSEDED_RULE_NOTE = {"er4": "rule set er4 is superseded: it qualified a waveform's sampling and unit metadata that were inherited from an "
+                               "instrument report through a match of the waveform's own amplitudes (a circular association)",
+                       "er3": "rule set er3 is superseded: it did not check that a waveform channel's unit measures the "
                                "channel's quantity, and accepted numbers outside the range of the output type"}
 FLOAT_COLUMNS = {"value_in_s", "value", "distance_m", "predicted_in_s", "measured_in_s", "sample_rate_hz"}
 INT_COLUMNS = {"n_samples", "hole_count", "n_values"}

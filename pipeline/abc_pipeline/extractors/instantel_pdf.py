@@ -1,4 +1,4 @@
-﻿"""Instantel (Minimate) PDF event-report extractor.
+"""Instantel (Minimate) PDF event-report extractor.
 
 Reads the text layer with pdfplumber. Header fields are located by their
 printed labels, geophone rows by label within the 'ISEE Triaxial Geophone'
@@ -18,7 +18,20 @@ import pdfplumber
 from .common import (Assertion, Extraction, ExtractionError, Measurement, NUMBER, decimals, iso,
                      parse_english_datetime, stem_timestamp, value_units)
 
-VERSION = "instantel_pdf-2"
+VERSION = "instantel_pdf-5"      # -5 (M7 D-1): the check/cross marks the genuine report prints before each Sensor Check status
+#                                  are formatting (a closed list, directly before the word and consistent with it);
+#                                  -4 (M7 R4 addendum): repeated headers/rows, extra values, Sensor Check slots, non-velocity units;
+#                                  -3 (M7 R4): the printed geophone header is recorded as component evidence; a PPV row
+#                                  without a documented unit is preserved as raw assertions instead of failing the report
+GEOPHONE_HEADER_FIELD = "geophone_channel_header"
+UNVERIFIED_PPV_FIELD = "reported_unverified.ppv."      # + channel name: a number printed without a documented unit
+UNASSIGNED_PPV_FIELD = "unassigned_row.ppv"            # a PPV row whose values cannot be positioned on the channels
+DECORATED_ROW_FIELD = "decorated_row.sensor_check"    # the verbatim Sensor Check row when status marks were read as formatting
+CHECK_MARKS = "✔✓✅☑"               # heavy check mark, check mark, white heavy check mark, ballot box with check
+CROSS_MARKS = "✘✗✕✖❌"         # heavy ballot X, ballot X, multiplication X, heavy multiplication X, cross mark
+STATUS_SLOT = re.compile(rf"\s*(?:(?P<mark>[{CHECK_MARKS}{CROSS_MARKS}])\s*)?(?P<word>Passed|Failed|N/A)(?=\s|$)")
+CHART_TEXT = re.compile(r"\s+Velocity versus Frequency.*$", re.I)    # chart title printed on the same text line
+RAW_TOKEN = re.compile(rf"\s*({NUMBER})(?:\s+([A-Za-z][A-Za-z/]*))?")
 
 
 def page_texts(path: Path) -> list[str]:
@@ -30,8 +43,50 @@ def _pairs(rest: str) -> list[tuple[float, str, int]]:
     return value_units(rest)
 
 
+def _status_slots(text: str) -> list[tuple[str | None, str]] | None:
+    """``[(marker or None, status word)]`` of a Sensor Check row, or None when anything else is in the row.
+
+    Only the markers listed in ``CHECK_MARKS`` / ``CROSS_MARKS`` are formatting, and only directly before a status word
+    (attached or separated by white space). Any other symbol, a marker without a word, a trailing marker or two markers
+    before one word make the row unreadable, so it stays discoverable as a verbatim row."""
+    slots, pos = [], 0
+    while pos < len(text):
+        m = STATUS_SLOT.match(text, pos)
+        if not m:
+            return None
+        slots.append((m.group("mark"), m.group("word")))
+        pos = m.end()
+    return slots
+
+
+def _marker_agrees(mark: str, word: str) -> bool:
+    return (mark in CHECK_MARKS and word == "Passed") or (mark in CROSS_MARKS and word == "Failed")
+
+
 def _search(text: str, pattern: str, flags=re.M):
     return re.search(pattern, text, flags)
+
+
+def _is_velocity_unit(word: str) -> bool:
+    from ..measurement import quantities as Q
+    rule = Q.unit_rule(word)
+    return rule is not None and rule[1] == "velocity"
+
+
+def raw_tokens(rest: str) -> list[tuple[str, str | None]]:
+    """The leading ``number [unit word]`` tokens of a measurement row exactly as printed (nothing is interpreted).
+    The unit word, when present, is whatever letters follow the number; it is only *a printed word* until the unit
+    vocabulary recognises it. Chart text that shares the line is cut off first."""
+    text = CHART_TEXT.sub("", rest or "").strip()
+    out: list[tuple[str, str | None]] = []
+    position = 0
+    while True:
+        m = RAW_TOKEN.match(text, position)
+        if not m:
+            break
+        out.append((m.group(1), m.group(2)))
+        position = m.end()
+    return out
 
 
 def extract(path: Path, pages: list[str] | None = None) -> Extraction:
@@ -141,32 +196,64 @@ def extract(path: Path, pages: list[str] | None = None) -> Extraction:
 
     # ---- geophone section ---------------------------------------------------
     ref = ex.recording_ref or "-"
-    geo_i = next((i for i, ln in enumerate(lines) if ln.startswith("ISEE Triaxial Geophone")), None)
+    geo_idx = [i for i, ln in enumerate(lines) if ln.startswith("ISEE Triaxial Geophone")]
     mic_i = next((i for i, ln in enumerate(lines) if ln.startswith("ISEE Linear Microphone")), None)
     channels: list[str] = []
-    if geo_i is not None:
-        toks = lines[geo_i].replace("ISEE Triaxial Geophone", "").split()
-        channels = toks[:3]
-        if len(channels) < 3:
+    header_conflict = False
+    if geo_idx:
+        # Every printed geophone header is preserved (the first at the historical locator, later ones numbered). Identical
+        # repetitions are harmless; a header that names different components makes the component set ambiguous (M7 R4).
+        named = [lines[i].replace("ISEE Triaxial Geophone", "").split()[:3] for i in geo_idx]
+        named = [n if len(n) == 3 else [] for n in named]
+        if all(n for n in named):
+            for k, (i, n) in enumerate(zip(geo_idx, named), start=1):
+                add(GEOPHONE_HEADER_FIELD, lines[i], "pdf:p1:ISEE Triaxial Geophone" + (f"#{k}" if k > 1 else ""),
+                    "|".join(n))
+            if len({tuple(x.casefold() for x in n) for n in named}) > 1:
+                header_conflict = True
+                ex.diagnostics.append({"code": "GEOPHONE_HEADER_CONFLICTING", "locator": "pdf:p1:ISEE Triaxial Geophone",
+                                       "message": "the report prints geophone headers that name different components; "
+                                                  "no component set is documented, no value was assigned to a channel "
+                                                  "and no measurement was created"})
+                ex.warnings.append("GEOPHONE_HEADER_CONFLICTING: the report prints contradictory geophone headers")
+            else:
+                channels = named[0]
+        else:
             ex.warnings.append("geophone channel names not found")
-            channels = []
     else:
         ex.warnings.append("geophone section not found")
-    if channels:
-        acq["component_scheme"] = "|".join(channels)
-        end = mic_i if (mic_i and mic_i > geo_i) else len(lines)
-        section = lines[geo_i + 1:end]
+    if channels or header_conflict:
+        if channels:
+            acq["component_scheme"] = "|".join(channels)
+        # the lines of every geophone block (up to the next geophone header or the microphone section)
+        stops = sorted({*geo_idx, *([mic_i] if mic_i is not None else []), len(lines)})
+        section: list[str] = []
+        for i in geo_idx:
+            section.extend(lines[i + 1:min(s for s in stops if s > i)])
+
+        def rows(label):
+            return [ln[len(label):].strip() for ln in section if ln.startswith(label)]
+
+        def conflict(label, found, code="GEOPHONE_ROW_CONFLICTING") -> None:
+            ex.diagnostics.append({"code": code, "locator": f"pdf:p1:{label}",
+                                   "message": f"the report prints {len(found)} different {label!r} rows; none was used"})
+            ex.warnings.append(f"{code}: {label!r} printed with different values; none was used")
 
         def row(label):
-            for ln in section:
-                if ln.startswith(label):
-                    return ln[len(label):].strip()
-            return None
+            """The one row of that label; identical repetitions count once, different ones are preserved by the caller
+            (``conflict``) and never selected."""
+            found = rows(label)
+            distinct = {" ".join(CHART_TEXT.sub("", r).split()).casefold() for r in found}
+            if len(distinct) > 1:
+                conflict(label, sorted(distinct))
+                return None
+            return found[0] if found else None
 
         def per_channel(label, metric, scale_note=None):
             rest = row(label)
             if rest is None:
-                ex.warnings.append(f"geophone row not found: {label}")
+                if not rows(label):
+                    ex.warnings.append(f"geophone row not found: {label}")
                 return
             vals = _pairs(rest)[: len(channels)]
             if len(vals) != len(channels):
@@ -175,20 +262,144 @@ def extract(path: Path, pages: list[str] | None = None) -> Extraction:
             for ch, (v, u, d) in zip(channels, vals):
                 ex.measurements.append(Measurement(ch, metric, v, u, f"pdf:p1:{label}", ref, d))
 
-        per_channel("Peak Particle Velocity", "ppv")
+        def diagnose(code: str, message: str, locator: str) -> None:
+            ex.diagnostics.append({"code": code, "message": message, "locator": locator})
+            ex.warnings.append(f"{code}: {message}")
+
+        ppv_row_present = False
+
+        def ppv_row() -> None:
+            """The PPV row. Complete (one documented VELOCITY unit per printed channel, nothing else that could be a
+            further value): measurements, as always. Anything else is PARTIAL evidence: every readable number is kept
+            as a raw assertion with its locator, the missing / unknown / non-velocity unit is stated, no measurement is
+            created and nothing is assigned or assumed."""
+            nonlocal ppv_row_present
+            label, locator = "Peak Particle Velocity", "pdf:p1:Peak Particle Velocity"
+            found = rows(label)
+            if not found:
+                ex.warnings.append("geophone row not found: Peak Particle Velocity")
+                return
+            ppv_row_present = True
+            distinct = {" ".join(CHART_TEXT.sub("", r).split()).casefold() for r in found}
+            if header_conflict or len(distinct) > 1:
+                # contradictory repetition (or no documented component set): every row is kept verbatim, none is used
+                for k, r in enumerate(found, start=1):
+                    A.append(Assertion("deployment", UNASSIGNED_PPV_FIELD, r, locator + (f"#{k}" if k > 1 else "")))
+                if not header_conflict:
+                    diagnose("PPV_ROW_CONFLICTING", f"the report prints {len(distinct)} different Peak Particle Velocity "
+                             "rows; every row is kept verbatim, no value was assigned to a channel and no measurement "
+                             "was created", locator)
+                return
+            rest = found[0]
+            for k, r in enumerate(found[1:], start=2):
+                A.append(Assertion("deployment", "repeated_identical_row.ppv", r, f"{locator}#{k}"))
+            n = len(channels)
+            pairs = _pairs(CHART_TEXT.sub("", rest))[:n]
+            tokens = raw_tokens(rest)
+            if len(tokens) < n:
+                A.append(Assertion("deployment", UNASSIGNED_PPV_FIELD, rest, locator))
+                diagnose("PPV_ROW_UNREADABLE" if not tokens else "PPV_ROW_INCOMPLETE",
+                         f"the PPV row holds {len(tokens)} readable value(s) for {n} printed channels; the row is "
+                         "kept verbatim, no value was assigned to a channel and no measurement was created", locator)
+                return
+            extras = tokens[n:]
+            if any(w is not None and _is_velocity_unit(w) for _num, w in extras):
+                # a further velocity value: the positional correspondence of the row to the printed channels is ambiguous
+                A.append(Assertion("deployment", UNASSIGNED_PPV_FIELD, rest, locator))
+                diagnose("PPV_ROW_EXTRA_VALUES", f"the PPV row holds {len(tokens)} values with a velocity unit for {n} "
+                         "printed channels; the positional correspondence is ambiguous, the row is kept verbatim, no "
+                         "value was assigned to a channel and no measurement was created", locator)
+                return
+            if extras:
+                text = " ".join(f"{num} {w}" if w else num for num, w in extras)
+                A.append(Assertion("deployment", "unexplained_row_tokens.ppv", text, locator))
+                diagnose("PPV_ROW_EXTRA_TOKENS", f"the PPV row holds the additional text {text!r} after the {n} "
+                         "channel values; it is not a velocity value and was preserved, not interpreted", locator)
+            head = tokens[:n]
+            if len(pairs) == n and all(w is not None and _is_velocity_unit(w) and w.lower() == p[1].lower()
+                                       for (_num, w), p in zip(head, pairs)):
+                for ch, (v, u, d) in zip(channels, pairs):
+                    ex.measurements.append(Measurement(ch, "ppv", v, u, locator, ref, d))
+                return
+            from ..measurement import quantities as Q
+            for ch, (number, word) in zip(channels, head):
+                A.append(Assertion("deployment", UNVERIFIED_PPV_FIELD + ch, f"{number} {word}" if word else number,
+                                   locator, number, word))
+                if word is not None and _is_velocity_unit(word):
+                    continue                                  # a documented unit for this value; the row is incomplete elsewhere
+                if word is None:
+                    diagnose("PPV_UNIT_MISSING", f"{ch}: the value {number} is printed without a unit; no unit "
+                                                 "was assumed and no measurement was created", locator)
+                elif Q.unit_rule(word) is not None:
+                    diagnose("PPV_UNIT_DIMENSION_MISMATCH", f"{ch}: the value {number} has the unit {word!r}, which is a "
+                             f"{Q.unit_rule(word)[1]} unit, not a velocity; the original text was preserved and no "
+                             "velocity measurement was created", locator)
+                else:
+                    diagnose("PPV_UNIT_UNRECOGNISED", f"{ch}: the value {number} has the printed unit text "
+                                                      f"{word!r}, which is not a documented velocity unit; no "
+                                                      "measurement was created", locator)
+
+        def slot_row(label, kind):
+            """Positional slots of a Sensor Check row: one entry per printed channel, ``None`` for ``N/A``. A row that
+            cannot be read as exactly that many slots is preserved verbatim and maps nothing."""
+            rest = row(label)
+            if rest is None:
+                return None
+            locator = f"pdf:p1:{label}"
+            text = CHART_TEXT.sub("", rest).strip()
+            if kind == "result":
+                parsed = _status_slots(text)
+                if parsed is not None and any(mark and not _marker_agrees(mark, word) for mark, word in parsed):
+                    A.append(Assertion("deployment", "unassigned_row." + label.lower().replace(" ", "_"), rest, locator))
+                    diagnose("SENSOR_CHECK_MARKER_CONTRADICTORY",
+                             f"the {label!r} row prints a status marker that contradicts its status word; the row is kept "
+                             "verbatim and no value was assigned to a channel", locator)
+                    return None
+                slots = [None if word == "N/A" else word for _m, word in parsed or []]
+                ok = parsed is not None and len(parsed) == len(channels)
+                if ok and any(mark for mark, _w in parsed):         # decoration was read as formatting: keep the printed row
+                    A.append(Assertion("deployment", DECORATED_ROW_FIELD, text, locator))
+            else:
+                pattern = re.compile(rf"\s*(N/A|{NUMBER}(?:\s*Hz)?)(?=\s|$)")
+                slots, pos = [], 0
+                while (m := pattern.match(text, pos)):
+                    slots.append(None if m.group(1) == "N/A" else m.group(1))
+                    pos = m.end()
+                ok = len(slots) >= len(channels)
+                slots = slots[:len(channels)]
+            if not ok:
+                A.append(Assertion("deployment", "unassigned_row." + label.lower().replace(" ", "_"), rest, locator))
+                diagnose("SENSOR_CHECK_ROW_MALFORMED", f"the {label!r} row cannot be read as one value per printed "
+                         f"channel ({len(channels)}); it is kept verbatim and no value was assigned to a channel", locator)
+                return None
+            return slots
+
+        ppv_row()
+        if header_conflict:                    # no documented component set: no row can be positioned on a channel
+            per_channel = slot_row = lambda *_a, **_k: None   # noqa: E731
         per_channel("Zero Crossing Frequency", "zero_crossing_frequency")
         per_channel("Time (Relative to Trigger)", "time_of_peak")
         per_channel("Peak Acceleration", "peak_acceleration")
         per_channel("Peak Displacement", "peak_displacement")
-        if (rest := row("Sensor Check")) is not None:
-            for ch, res in zip(channels, re.findall(r"(Passed|Failed)", rest)):
-                add(f"sensor_check_result.{ch}", res, "pdf:p1:Sensor Check")
-        if (rest := row("Frequency")) is not None:
-            for ch, (v, u, _d) in zip(channels, _pairs(rest)):
-                add(f"sensor_check_frequency.{ch}", f"{v} {u}", "pdf:p1:Frequency (sensor check)", repr(v), u, "Hz")
-        if (rest := row("Overswing Ratio")) is not None:
-            for ch, n in zip(channels, re.findall(NUMBER, rest)):
-                add(f"sensor_check_overswing_ratio.{ch}", n, "pdf:p1:Overswing Ratio", n)
+        if (slots := slot_row("Sensor Check", "result")) is not None:
+            for ch, res in zip(channels, slots):
+                if res is None:
+                    add(f"sensor_check_not_available.{ch}", "N/A", "pdf:p1:Sensor Check")
+                else:
+                    add(f"sensor_check_result.{ch}", res, "pdf:p1:Sensor Check")
+        if (slots := slot_row("Frequency", "number")) is not None:
+            for ch, s in zip(channels, slots):
+                if s is None:
+                    add(f"sensor_check_frequency_not_available.{ch}", "N/A", "pdf:p1:Frequency (sensor check)")
+                else:
+                    v, u, _d = _pairs(s if "Hz" in s else s + " Hz")[0]
+                    add(f"sensor_check_frequency.{ch}", f"{v} {u}", "pdf:p1:Frequency (sensor check)", repr(v), u, "Hz")
+        if (slots := slot_row("Overswing Ratio", "number")) is not None:
+            for ch, s in zip(channels, slots):
+                if s is None:
+                    add(f"sensor_check_overswing_ratio_not_available.{ch}", "N/A", "pdf:p1:Overswing Ratio")
+                else:
+                    add(f"sensor_check_overswing_ratio.{ch}", s, "pdf:p1:Overswing Ratio", s)
         if (rest := row("Peak Vector Sum")) is not None:
             m = re.match(rf"({NUMBER})\s*(in/s)\s+at\s+({NUMBER})\s*(sec)", rest)
             if m:
@@ -198,9 +409,9 @@ def extract(path: Path, pages: list[str] | None = None) -> Extraction:
                                                    "pdf:p1:Peak Vector Sum", ref, decimals(m.group(3))))
             else:
                 ex.warnings.append("peak vector sum row could not be parsed")
-        else:
+        elif not rows("Peak Vector Sum"):
             ex.warnings.append("geophone row not found: Peak Vector Sum")
-        if not any(m.metric == "ppv" for m in ex.measurements):
+        if not any(m.metric == "ppv" for m in ex.measurements) and not ppv_row_present:
             raise ExtractionError("PDF_NO_PPV", "no peak particle velocity values could be extracted")
 
     # ---- microphone ----------------------------------------------------------

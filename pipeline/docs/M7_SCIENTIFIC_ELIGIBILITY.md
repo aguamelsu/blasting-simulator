@@ -97,9 +97,30 @@ the hash of those fields; approval names that hash and the rule hash (`M7_GOVERN
 ## 5. Historical compatibility
 
 `er1`, `er2` and `er3` are unchanged (hashes asserted by test). A snapshot is always verified and reproduced with the rules it
-was published under: `er3` for schemas `4.dev-m7.1` and `4`, `er4` for `4.dev-m7.2` and `5`. Validated access requires
-`er4`: publish a new snapshot to evaluate older evidence under it. `er3` snapshots remain reproducible and are labelled
-as superseded rules. Result identifiers carry the rule set (`er4_...`).
+was published under: `er3` for schemas `4.dev-m7.1` and `4`, `er4` for `4.dev-m7.2` and `5`, `er5` for `4.dev-m7.3` and `6`
+(M7 R4). Validated access requires `er5`: publish a new snapshot to evaluate older evidence under it. `er3` and `er4`
+snapshots remain reproducible and are labelled as superseded rules. Result identifiers carry the rule set (`er5_...`).
+
+## 5a. Rule set `er5` (M7 R4)
+
+`er5` is `er4` plus one gate, so `er4` stays frozen (hash starts `dc8dfcaa`).
+
+| Subject | `er4` | `er5` |
+|---|---|---|
+| `waveform_sampled` / `waveform_physical` of a waveform whose deployment link is only `corroborated_by_report` (metadata inherited through an amplitude match) | eligible on the circular association alone | **unresolved** (`waveform_association_not_established`) until an authorised human verification of dimension `deployment_identity` on the waveform exists; rejected -> ineligible; stale when the evidence changes |
+| waveform with its own header (`documented_in_file`), `waveform_content`, exploratory access, `physical_observation` rows | unchanged | unchanged |
+
+`waveform_association_circular_amplitude_match` remains a limitation: it records that the association depends on the compared
+values and is never evidence of independence. Independent documentary evidence (the file names its own instrument) or an
+authorised human verification qualifies the waveform; nothing is excluded indiscriminately. Instrument measurements that
+are independent of the association are not touched.
+
+Derived maximum component PPV (comparison method set `cm5`): a complete component set may be documented by the printed
+geophone header of an Instantel report (Sensor Check stays separate quality information), and a NOMIS report that
+identifies no recording yields a REPORT-LOCAL derivation (no recording group, no acquisition key, never promoted to an
+event-receiver observation). Under `cm5` every derivation (Sensor Check basis, printed-header basis, report-local) requires finite,
+non-negative, unit-compatible values and a single documented component set (identical repeated headers count once, different
+ones document nothing); a peak vector sum never substitutes the maximum component. `cm3`/`cm4` keep their frozen behaviour. See `M7_R4_IMPLEMENTATION_REPORT.md`.
 
 ## 6. Open scientific decisions (not made here)
 

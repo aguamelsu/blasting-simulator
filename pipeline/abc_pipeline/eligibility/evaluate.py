@@ -103,11 +103,11 @@ class Res:
 
     def add(self, code: str, role: str, dim: str | None = None, level: str | None = None, state: str | None = None,
             detail: str = "", ids: Any = ()) -> None:
-        assert code in R.REASONS_4, code                  # each rule set's codes include the earlier ones
+        assert code in R.REASONS_5, code                  # each rule set's codes include the earlier ones
         k = (code, role, dim)
         row = self.reasons.setdefault(k, {"reason_code": code, "reason_role": role, "dimension": dim,
                                           "required_level": level, "actual_state": state,
-                                          "detail": detail or R.REASONS_4[code], "ids": set()})
+                                          "detail": detail or R.REASONS_5[code], "ids": set()})
         row["ids"] |= set(ids)
 
     def roles(self) -> set[str]:
@@ -1053,9 +1053,12 @@ def build(data: dict[str, list[dict[str, Any]]], m4c: dict[str, list[dict[str, A
           decision_evidence: list[dict[str, Any]] = ()) -> dict[str, list[dict[str, Any]]]:
     """``rule_set`` is the one of the development schema being written or verified (``decision_evidence`` feeds er2's
     currency of the evidence that decisions cite)."""
-    if rule_set == R.RULE_SET_4:
+    if rule_set == R.RULE_SET_5:
+        from .er5 import Evaluator5
+        ev: Evaluator = Evaluator5(data, m4c, m4d, evaluation, decision_evidence)
+    elif rule_set == R.RULE_SET_4:
         from .er4 import Evaluator4
-        ev: Evaluator = Evaluator4(data, m4c, m4d, evaluation, decision_evidence)
+        ev = Evaluator4(data, m4c, m4d, evaluation, decision_evidence)
     elif rule_set == R.RULE_SET_3:
         from .er3 import Evaluator3
         ev = Evaluator3(data, m4c, m4d, evaluation, decision_evidence)

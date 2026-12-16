@@ -82,7 +82,7 @@ def test_every_value_is_traceable_to_its_cell_and_extraction_version(tmp_path):
     env = ingested(tmp_path)
     by_locator = {a["locator"]: a for a in env.tables["field_assertions"] if a["field_name"].startswith("register.vib")}
     a = by_locator["xlsx:'VC2023'!J4"]
-    assert (a["value_original"], a["unit_original"], a["parser_version"]) == ("0.111", "IN/S", "register_xlsx-2")
+    assert (a["value_original"], a["unit_original"], a["parser_version"]) == ("0.111", "IN/S", "register_xlsx-3")
     assert a["event_id"] is None and a["entity_type"] == "source" and a["entity_id"] == a["source_id"]
     row = next(r for r in env.tables["historical_measurements"] if (r["sheet_name"], r["source_row"]) == ("VC2023", 4))
     assert '"cell":"J4"' in row["original_values_json"]

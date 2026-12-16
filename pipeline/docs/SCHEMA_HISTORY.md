@@ -44,6 +44,16 @@ and materialised table from those lines plus the snapshot's own evidence. Modes:
 current rebuild (`rebuild`, locked consistent read), rollback (`rollback`, pinned; `unpin=True` to publish), governance
 lag (`governance_lag`), last-resort governance export (`export_governance_bundle`).
 
+## M7 R4 (`4.dev-m7.3`, proposed `6`)
+
+`4.dev-m7.3` (frozen `schema_history/dev/4.dev-m7.3.json`, hash `eed070fd...b9e5eb`) and proposed schema `6`
+(`v6.json`, hash `e82136cb...eb16d`) have the tables and columns of `4.dev-m7.2` / `5`; the only change is the
+`eligibility_results.result_id` pattern `er5_[0-9a-f]{32}`. Rule set `er5`, comparison method set `cm5`. `4.dev-m7.2` and `5`
+remain frozen and readable (rule set `er4`). Governed databases write only `6`; `4`/`5` are superseded candidates.
+Parser versions raised: `instantel_pdf-5` (M7 D-1: check/cross marks before Sensor Check statuses are formatting; `M7_D1_CORRECTION.md`; `-4` addendum, `-3` first R4 delivery), `register_xlsx-3`, `blast_report_pdf-2`. The addendum
+changed the text of method set `cm5` (hash `d60017ceb9daf162...`): finite, non-negative components on every derivation path,
+repeated headers and unavailable Sensor Check slots. `cm5` was approved by the independent reviewer on 2026-12-15 (definition and hash unchanged by D-1); see `M7_R4_ADDENDUM_REPORT.md`.
+
 ## Commands
 ```
 python -m abc_pipeline.schema_history.freeze check        # list frozen definitions and verify their hashes

@@ -117,7 +117,7 @@ def test_complete_instantel_triaxial_report_and_export(cfg, raw):
     docs = {s["source_id"]: s["doc_type"] for s in d["source_registry"]}
     got = {docs[m["source_id"]]: m for m in maxima(t)}
     assert set(got) == {"instantel_event_report_pdf", "instantel_csv_full_header"}
-    assert "Sensor Check" in got["instantel_event_report_pdf"]["quantity_qualifier_text"]
+    assert "Sensor Check" in got["instantel_event_report_pdf"]["quantity_qualifier_text"]       # unchanged by M7 R4
     assert "waveform file" in got["instantel_csv_full_header"]["quantity_qualifier_text"]
     assert all(len(json.loads(m["derived_from_json"])) == 3 for m in got.values())
 
